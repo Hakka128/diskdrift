@@ -25,17 +25,20 @@ via `examples/bench` (`BENCHMARKS.md`).
 
 ## Before opening a PR
 
-1. `cargo fmt --check`
+1. `cargo fmt --all --check`
 2. `cargo clippy --all-targets --all-features -- -D warnings`
 3. `cargo test`
 4. For behavior changes: **add a failing test first**, then implement.
 5. Update `CHANGELOG.md` under `[Unreleased]` where user-visible, and adjust
    docs/README if commands or defaults change.
 
-The steps above run at the repository root and cover the CLI only, and so does
-CI. For changes under `desktop/` (Windows), also run
+Steps 2 and 3 run at the repository root and cover the CLI only. For changes
+under `desktop/` (Windows), also run
 `cargo clippy -p diskdrift-desktop --all-targets -- -D warnings` and
-`cargo test -p diskdrift-desktop`; see `desktop/README.md`.
+`cargo test -p diskdrift-desktop`; see `desktop/README.md`. CI runs all of
+these: the CLI on Ubuntu and Windows, the desktop app on Windows. Code behind
+`#[cfg(windows)]` is only compiled on Windows, so make sure the Linux build
+has no variable, import or `mut` that only Windows code uses.
 
 ## Testing guidance
 

@@ -100,10 +100,18 @@ pub fn build(
         None => inspect_at(&root)?,
     };
 
+    // Limit to the compared range in the query itself: filtering the newest
+    // rows afterwards left the chart empty for two old snapshots on a root
+    // with a very long history.
     let mut sizes: Vec<SizePoint> = storage
-        .get_history_series(&root, &report.target, SERIES_LIMIT)?
+        .get_history_series_between(
+            &root,
+            &report.target,
+            pair.before.id,
+            pair.after.id,
+            SERIES_LIMIT,
+        )?
         .into_iter()
-        .filter(|(id, _, _)| *id >= pair.before.id && *id <= pair.after.id)
         .map(|(snapshot_id, created_at_ms, size_bytes)| SizePoint {
             snapshot_id,
             created_at: rfc3339_utc(created_at_ms),
@@ -371,6 +379,44 @@ mod tests {
         assert_eq!(cmp.report.target_delta_bytes, 130);
         let ids: Vec<_> = cmp.sizes.iter().map(|p| p.snapshot_id).collect();
         assert_eq!(ids, vec![2, 3]);
+    }
+
+    #[test]
+    fn two_old_snapshots_of_a_long_history_still_get_their_chart() {
+        let data = TempDir::new().unwrap();
+        let tree = TempDir::new().unwrap();
+        let root = root_of(&tree);
+        let mut storage = Storage::init(data.path()).unwrap();
+        save(&mut storage, &root, T0, &[("", 100), ("a", 40)]);
+        save(&mut storage, &root, T0 + DAY_MS, &[("", 120), ("a", 60)]);
+        // 10,000 later snapshots: more than the size series reads at once.
+        storage
+            .connection()
+            .execute(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000) \
+                 INSERT INTO snapshots \
+                 (created_at, root_path, total_size, file_count, dir_count, scan_duration_ms) \
+                 SELECT ?1 + i * 60000, ?2, 120, 1, 0, 1 FROM n",
+                (T0 + 2 * DAY_MS, &root),
+            )
+            .unwrap();
+
+        let wanted = join(&root, "a");
+        let choice = Choice {
+            window: WEEK,
+            pair: Some((1, 2)),
+        };
+        let drill = build(data.path(), None, Some(&wanted), choice)
+            .unwrap()
+            .unwrap();
+        let cmp = drill.comparison.unwrap();
+        let sizes: Vec<_> = cmp
+            .sizes
+            .iter()
+            .map(|p| (p.snapshot_id, p.size_bytes))
+            .collect();
+        assert_eq!(sizes, vec![(1, 40), (2, 60)]);
+        assert_eq!(cmp.total_points, 2);
     }
 
     #[test]

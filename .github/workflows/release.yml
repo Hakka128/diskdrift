@@ -103,7 +103,7 @@ jobs:
         env:
           EXT: ${{ matrix.ext }}
 
-      # The desktop app. CI does not build it, so its tests run here.
+      # The desktop app. CI tests it too; this run checks the tagged commit.
       - name: Desktop tests
         run: cargo test -p diskdrift-desktop
 

@@ -101,11 +101,15 @@ fn auto_state_now() -> Result<auto::AutoState, String> {
     let settings = settings::load(&data_dir);
     let roots = auto::tracked_roots(&data_dir).map_err(|e| messages::describe(&e))?;
     let task = scheduler::query().map_err(|e| format!("读不了任务计划：{e}"))?;
+    // Only when the settings expect a task is "not found" worth the slower
+    // check that the scheduler answers at all.
+    let scheduler_answers = task.is_some() || !settings.auto_snapshot || scheduler::reachable();
     let program = std::env::current_exe().map_err(|e| format!("找不到程序自己的位置：{e}"))?;
     Ok(auto::describe(
         &settings,
         &roots,
         task.as_ref(),
+        scheduler_answers,
         &program,
         &data_dir,
         auto::last_run(&data_dir),

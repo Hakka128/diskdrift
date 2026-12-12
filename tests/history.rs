@@ -287,3 +287,40 @@ fn unicode_directory_history() {
     let sizes: Vec<u64> = r.points.iter().map(|p| p.size).collect();
     assert_eq!(sizes, vec![40, 100]);
 }
+
+#[test]
+fn a_series_can_be_limited_to_a_range_of_snapshots() {
+    let mut h = new_harness();
+    h.write("app/a.bin", &[1u8; 10]);
+    let first = h.snap();
+    h.write("app/b.bin", &[1u8; 20]);
+    let second = h.snap();
+    h.write("app/c.bin", &[1u8; 30]);
+    let third = h.snap();
+    h.write("app/d.bin", &[1u8; 40]);
+    h.snap();
+
+    let storage = h.storage();
+    let root = storage.latest_snapshot().unwrap().unwrap().root_path;
+    let app = Path::new(&root).join("app").to_string_lossy().into_owned();
+    let ids_sizes = |rows: Vec<(i64, i64, u64)>| -> Vec<(i64, u64)> {
+        rows.into_iter().map(|(id, _, size)| (id, size)).collect()
+    };
+    assert_eq!(
+        ids_sizes(
+            storage
+                .get_history_series_between(&root, &app, first, second, 100)
+                .unwrap()
+        ),
+        vec![(first, 10), (second, 30)]
+    );
+    // The limit keeps the newest of the range.
+    assert_eq!(
+        ids_sizes(
+            storage
+                .get_history_series_between(&root, &app, first, third, 2)
+                .unwrap()
+        ),
+        vec![(second, 30), (third, 60)]
+    );
+}
