@@ -69,6 +69,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `compact` do not), and says that in JSON `diff`, `inspect` and `top` list
   every entry whatever `--limit` says.
 
+### Security
+
+- The bundled SQLite is 3.55.0 (rusqlite 0.44, libsqlite3-sys 0.41), which
+  includes the fix for RUSTSEC-2026-0459; serde_json is 1.0.157, which fixes
+  RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659. DiskDrift only
+  reads its own local database and its own JSON, so these were not known to
+  be reachable, but the fixed versions are now in use. Databases need no
+  change.
+
 ## [0.2.0] — 2026-12-12
 
 The first release with the desktop app.
