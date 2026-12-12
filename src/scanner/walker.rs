@@ -20,7 +20,9 @@ use crate::pathutil::is_under;
 
 use super::aggregate::DirAgg;
 use super::entry::DirEntry;
-use super::largest::{LargeFile, TopFiles, LARGEST_FILES};
+use super::largest::{
+    merge_largest, LargeFile, TopFiles, DIR_LARGEST_FILES, DIR_LARGEST_MIN_BYTES, LARGEST_FILES,
+};
 use super::{ScanResult, ScanSummary, ScanWarning, WarningKind};
 
 /// Configuration for one walk. The root must already be absolute & canonical
@@ -44,6 +46,8 @@ struct Frame {
     path: PathBuf,
     agg: DirAgg,
     depth: usize,
+    /// The largest files below this directory so far.
+    files: TopFiles,
 }
 
 /// The device id of a metadata, where the platform can provide one.
@@ -84,11 +88,13 @@ pub(crate) fn run(
         path: opts.root.to_path_buf(),
         agg: DirAgg::default(),
         depth: 0,
+        files: TopFiles::new(DIR_LARGEST_FILES),
     }];
 
     let mut entries: Vec<DirEntry> = Vec::new();
     let mut warnings: Vec<ScanWarning> = Vec::new();
     let mut largest = TopFiles::new(LARGEST_FILES);
+    let mut dir_files: Vec<LargeFile> = Vec::new();
     let mut visited: u64 = 0;
 
     loop {
@@ -103,13 +109,22 @@ pub(crate) fn run(
             .next();
 
         // A directory is finished when its iterator is exhausted: pop it,
-        // fold it into its parent, and record its entry.
+        // fold it into its parent, and record its entry. A big enough
+        // directory records its largest files; they then compete in the
+        // parent's list.
         if top_next.is_none() {
             let frame = stack.pop().expect("root frame is always alive");
             let is_root = stack.is_empty();
+            let files = frame.files.into_sorted();
+            if frame.agg.total_size >= DIR_LARGEST_MIN_BYTES {
+                dir_files.extend(files.iter().cloned());
+            }
             if !is_root {
                 let parent = stack.last_mut().expect("non-root frame has a parent");
                 parent.agg.merge_child(&frame.agg);
+                for file in files {
+                    parent.files.push(file);
+                }
             }
             entries.push(DirEntry {
                 path: frame.path,
@@ -164,13 +179,22 @@ pub(crate) fn run(
                     let top = stack.last_mut().expect("root frame is always alive");
                     let size = md.len();
                     top.agg.add_file(size);
-                    let dir = &top.path;
-                    largest.offer(size, || LargeFile {
-                        dir: dir.clone(),
-                        name: entry.file_name().to_string_lossy().into_owned(),
-                        size,
-                        modified_at_ms: modified_ms(&md),
-                    });
+                    let for_dir = top.files.would_keep(size);
+                    let for_all = largest.would_keep(size);
+                    if for_dir || for_all {
+                        let file = LargeFile {
+                            dir: top.path.clone(),
+                            name: entry.file_name().to_string_lossy().into_owned(),
+                            size,
+                            modified_at_ms: modified_ms(&md),
+                        };
+                        if for_all {
+                            largest.push(file.clone());
+                        }
+                        if for_dir {
+                            top.files.push(file);
+                        }
+                    }
                     continue;
                 }
 
@@ -208,6 +232,7 @@ pub(crate) fn run(
                             path: path.clone(),
                             agg: DirAgg::default(),
                             depth: parent_depth + 1,
+                            files: TopFiles::new(DIR_LARGEST_FILES),
                         });
                     }
                     Err(e) => {
@@ -239,7 +264,7 @@ pub(crate) fn run(
         entries,
         summary,
         warnings,
-        largest_files: largest.into_sorted(),
+        largest_files: merge_largest(largest.into_sorted(), dir_files),
     })
 }
 

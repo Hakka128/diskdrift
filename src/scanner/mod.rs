@@ -16,7 +16,7 @@ use std::time::Duration;
 
 pub use aggregate::DirAgg;
 pub use entry::DirEntry;
-pub use largest::{LargeFile, LARGEST_FILES};
+pub use largest::{LargeFile, DIR_LARGEST_FILES, DIR_LARGEST_MIN_BYTES, LARGEST_FILES};
 
 /// Input to a scan. `root` should be an absolute, stable spelling of the
 /// directory (the snapshot service normalizes it) so that snapshot keys line
@@ -60,8 +60,10 @@ pub struct ScanWarning {
     pub kind: WarningKind,
 }
 
-/// Final output of a scan: every accounted directory + summary, and the few
-/// largest files ([`LARGEST_FILES`] at most). Other files leave no record.
+/// Final output of a scan: every accounted directory + summary, and the
+/// largest files: the [`LARGEST_FILES`] largest overall plus the
+/// [`DIR_LARGEST_FILES`] largest below each directory of at least
+/// [`DIR_LARGEST_MIN_BYTES`], each file once. Other files leave no record.
 #[derive(Debug, Clone)]
 pub struct ScanResult {
     pub root: PathBuf,
