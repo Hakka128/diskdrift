@@ -37,7 +37,10 @@ const state = {
   scan: null, // { path, visited, cancelling } while a snapshot is running
   expanded: { grew: false, shrank: false },
   // First run (no snapshots yet). `welcome` is null while the app proper shows.
-  welcome: null, // 'pick' | 'scan' | 'done'
+  welcome: null, // 'hello' | 'fast' | 'pick' | 'scan' | 'done'
+  // Whether the first run has the fast-scan page (not set up yet, and
+  // possible here); null until known.
+  fastStep: null,
   firstRoots: null, // { home, system_drive }: folders offered without a dialog
   firstChoice: null, // 'home' | 'drive' | 'other'
   otherRoot: null, // last folder picked through "其他目录"
@@ -201,9 +204,9 @@ async function load({ quiet = false } = {}) {
       state.root = data.current.root;
       remember(STORE_ROOT, state.root);
       // Snapshots appeared while the first-run screen was waiting (the CLI).
-      if (state.welcome === 'pick') state.welcome = null;
-    } else if (state.welcome !== 'scan') {
-      state.welcome = 'pick';
+      if (['hello', 'fast', 'pick'].includes(state.welcome)) state.welcome = null;
+    } else if (state.welcome === null) {
+      state.welcome = 'hello';
     }
   } catch (err) {
     if (seq !== state.loadSeq) return;
@@ -233,15 +236,7 @@ async function pickFolder(startDir) {
 }
 
 async function startSnapshot(path) {
-  if (state.scan || state.offering || !path) return;
-  // The first time, offer fast scans (Windows asks for administrator rights).
-  state.offering = true;
-  try {
-    await offerFastScan();
-  } finally {
-    state.offering = false;
-  }
-  if (state.scan) return;
+  if (state.scan || !path) return;
   const firstRun = state.welcome !== null;
   state.scan = { path, visited: 0, cancelling: false };
   state.welcomeError = null;
@@ -363,26 +358,102 @@ function render() {
   renderScan();
 }
 
-/** First run: pick a folder → scanning → the first snapshot is in. */
+/**
+ * First run, one page per step: hello → fast scans (when they can be set up
+ * here) → pick a folder → scanning → the first snapshot is in, and every day?
+ */
 function renderWelcome() {
   const step = state.welcome;
-  $('welcome-pick').hidden = step !== 'pick';
-  $('welcome-scan').hidden = step !== 'scan';
-  $('welcome-done').hidden = step !== 'done';
+  for (const page of ['hello', 'fast', 'pick', 'scan', 'done']) {
+    $(`welcome-${page}`).hidden = step !== page;
+  }
+  if (step === 'hello') ensureFastStep();
+
+  // "Step n of N": the fast-scan page counts only when it is shown.
+  const total = state.fastStep ? 3 : 2;
+  const number = { fast: 1, pick: state.fastStep ? 2 : 1, done: total };
+  for (const holder of document.querySelectorAll('.onboard-steps')) {
+    const n = number[holder.dataset.step];
+    const bars = Array.from({ length: total }, (_, i) => el('i', { class: i < n ? 'is-on' : '' }));
+    holder.replaceChildren(
+      el('span', { class: 'onboard-seg', 'aria-hidden': 'true' }, ...bars),
+      `第 ${n} 步，共 ${total} 步`,
+    );
+  }
 
   const error = $('welcome-error');
   error.hidden = !state.welcomeError;
   error.textContent = state.welcomeError || '';
 
+  if (step === 'fast') {
+    const busy = fastScan.busy;
+    const problem = fastScan.problem;
+    $('welcome-fast-error').hidden = !problem;
+    $('welcome-fast-error').textContent = problem || '';
+    const on = $('welcome-fast-on');
+    on.disabled = busy;
+    on.textContent = busy ? '等待 Windows 确认…' : problem ? '再试一次' : '开启快速扫描';
+    $('welcome-fast-skip').disabled = busy;
+    $('welcome-fast-back').disabled = busy;
+  }
   if (step === 'pick') ensureWelcomeOptions();
-  // The "every day" switch on the last card needs to know what the system has.
+  // The "every day" switch on the last page needs to know what the system has.
   if (step === 'done' && !auto.state && !auto.error) loadAutoState();
   if (step === 'done' && state.firstReport) {
     const report = state.firstReport;
-    $('welcome-done-facts').textContent =
-      `${formatSize(report.total_size_bytes)} · ${formatCount(report.dir_count)} 个目录` +
-      ` · 用时 ${formatDuration(report.scan_duration_ms)}`;
+    $('welcome-done-facts').replaceChildren(
+      '第一张快照拍好了 · ',
+      el('span', { class: 'mono', text: report.root }),
+      ` · ${formatSize(report.total_size_bytes)} · 用时 ${formatDuration(report.scan_duration_ms)}`,
+    );
   }
+}
+
+/** Ask once whether the first run should offer fast scans. */
+async function ensureFastStep() {
+  if (state.fastStep !== null) return state.fastStep;
+  try {
+    const known = await tauri.core.invoke('fast_scan_state');
+    fastScan.state = known;
+    state.fastStep = known.supported && known.enabled && known.setup === 'missing';
+  } catch {
+    state.fastStep = false;
+  }
+  return state.fastStep;
+}
+
+/** Move the first run to another page. */
+function goWelcome(step) {
+  state.welcome = step;
+  state.welcomeError = null;
+  render();
+}
+
+/**
+ * The opening animation, on the start-up that shows the window (not when it
+ * starts hidden into the tray). A click or a key skips it; it never stays
+ * longer than a few seconds, whatever the video does.
+ */
+async function playSplash() {
+  const splash = $('splash');
+  const video = $('splash-video');
+  const finish = () => splash.remove();
+  let play = false;
+  try {
+    play = await tauri.core.invoke('window_ready');
+  } catch {
+    // Shown by the backend's fallback instead.
+  }
+  if (!play || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    finish();
+    return;
+  }
+  splash.addEventListener('click', finish);
+  window.addEventListener('keydown', finish, { once: true });
+  video.addEventListener('ended', finish);
+  video.addEventListener('error', finish);
+  window.setTimeout(finish, 5000);
+  video.play().catch(finish);
 }
 
 /** Ask the backend once which folders to offer, then build the radio list. */
@@ -460,6 +531,9 @@ function renderScan() {
   const cancelling = scanning && scan.cancelling;
   const current = state.data && state.data.current;
   const counted = scanning && scan.visited ? `已扫描 ${formatCount(scan.visited)} 个文件和目录` : '';
+  const fastReady = Boolean(
+    fastScan.state && fastScan.state.enabled && fastScan.state.setup !== 'missing',
+  );
 
   // Toolbar of the overview page.
   let status = '';
@@ -505,7 +579,11 @@ function renderScan() {
   // First-run cards.
   $('welcome-start').disabled = scanning || !state.firstChoice;
   $('welcome-scan-path').textContent = scanning ? scan.path : '';
-  $('welcome-scan-count').textContent = counted ? `${counted}。` : '';
+  $('welcome-scan-count').textContent = counted
+    ? `${counted}。`
+    : scanning && fastReady
+      ? '正在读取磁盘索引…'
+      : '';
   const stop = $('welcome-cancel');
   stop.disabled = cancelling;
   stop.textContent = cancelling ? '正在取消…' : '取消';
@@ -593,20 +671,14 @@ function renderSingle(current, now) {
 }
 
 /**
- * The latest snapshot is the first read another way (fast scan or not): it
- * sees other folders, so it starts the comparison over.
+ * The latest snapshot is the first read another way (fast scan or not), so
+ * it is not compared with the earlier ones: show it as it is.
  */
 function renderMethodChanged(current, now) {
   const latest = current.latest;
-  const fast = current.latest_method === 'index';
-  $('hero-caption').textContent =
-    `${fast ? '快速扫描' : '逐个目录扫描'}的第一张快照 · #${latest.snapshot_id} · ${formatWhen(latest.created_at, now)}`;
-  $('hero-title').replaceChildren(fast ? '从这张起改用快速扫描' : '这张改回了逐个目录扫描');
-  $('hero-summary').replaceChildren(
-    fast
-      ? '快速扫描还能看到以前进不去的文件夹，和之前的快照放在一起比会多算，所以从这张重新开始比。再拍一张，就能看到变化。'
-      : '这次没能用快速扫描。逐个目录扫描看不到一些文件夹，和快速扫描的快照放在一起比会少算，所以从这张重新开始比。',
-  );
+  $('hero-caption').textContent = `快照 #${latest.snapshot_id} · ${formatWhen(latest.created_at, now)}`;
+  $('hero-title').replaceChildren(`现在 ${formatSize(latest.total_size_bytes)}`);
+  $('hero-summary').replaceChildren();
 }
 
 /**
@@ -1060,6 +1132,19 @@ function init() {
 
   $('snapshot-cancel').addEventListener('click', cancelSnapshot);
 
+  $('welcome-begin').addEventListener('click', async () => {
+    goWelcome((await ensureFastStep()) ? 'fast' : 'pick');
+  });
+  $('welcome-fast-back').addEventListener('click', () => goWelcome('hello'));
+  $('welcome-fast-skip').addEventListener('click', () => goWelcome('pick'));
+  $('welcome-fast-on').addEventListener('click', async () => {
+    const worked = await setUpFastScan(render);
+    if (worked && state.welcome === 'fast') goWelcome('pick');
+    else render();
+  });
+  $('welcome-pick-back').addEventListener('click', () => {
+    goWelcome(state.fastStep ? 'fast' : 'hello');
+  });
   $('welcome-start').addEventListener('click', startFirstSnapshot);
   $('welcome-cancel').addEventListener('click', cancelSnapshot);
   $('welcome-enter').addEventListener('click', () => {
@@ -1091,6 +1176,7 @@ function init() {
     if (!state.scan) refresh();
   });
 
-  load();
+  playSplash();
+  load().then(checkFastHint);
 }
 
