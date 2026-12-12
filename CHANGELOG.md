@@ -28,6 +28,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `compact` reports the file size after the write-ahead log is folded back
   in, with the size before; it used to report a size from before the file
   shrank.
+- Windows: a directory renamed only in letter case (`Cache` → `cache`) is the
+  same directory. `diff`, `top` and `inspect` used to show it as one directory
+  gone and another of the same size added (and `top` ranked it as the biggest
+  growth); `history` read 0 for every snapshot before the rename. Names that
+  differ only in case inside one snapshot (a case-sensitive folder) are still
+  kept apart. `history` matches other spellings by ASCII case only.
+- Two processes opening a database from an older DiskDrift at the same time,
+  such as the desktop app and a scheduled snapshot right after an upgrade, no
+  longer make one of them fail with "table paths already exists": each
+  upgrade step re-reads the schema version once it holds the write lock.
+- A database from a newer DiskDrift is refused before anything in it is
+  changed; it used to be switched to WAL mode first.
 
 ### Documentation
 

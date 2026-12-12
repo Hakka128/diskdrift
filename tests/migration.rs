@@ -142,12 +142,62 @@ fn newer_schema_is_rejected_without_modification() {
         "err: {err}"
     );
 
-    // The database was not modified (version stays 999).
+    // The database was not modified (version stays 999), and its journal
+    // mode is still the rollback journal it was created with: refusing must
+    // not switch it to WAL first.
     let conn = Connection::open(db_path(&data_dir)).unwrap();
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
     assert_eq!(version, 999);
+    let mode: String = conn
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(mode.to_lowercase(), "delete");
+    assert!(!data_dir.join("diskdrift.db-wal").exists());
+}
+
+#[test]
+fn processes_opening_an_old_database_at_once_both_succeed() {
+    // Two openers both read "v2" while a third connection holds the write
+    // lock; once it is released, one upgrades to v3 and the other must see
+    // that instead of re-running the v3 script ("table paths already exists").
+    let td = TempDir::new().unwrap();
+    let data_dir = td.path().join("data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    {
+        let conn = Connection::open(db_path(&data_dir)).unwrap();
+        conn.pragma_update(None, "journal_mode", "WAL").unwrap();
+        conn.execute_batch(V1_SQL).unwrap();
+        conn.execute_batch("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);")
+            .unwrap();
+        conn.execute_batch(
+            "INSERT INTO snapshots (id, created_at, root_path, total_size, file_count, dir_count, scan_duration_ms) \
+             VALUES (1, 1700000000000, 'R', 5, 1, 0, 1); \
+             INSERT INTO entries (snapshot_id, path, size, file_count, dir_count) VALUES (1, 'R', 5, 1, 0);",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 2).unwrap();
+    }
+
+    let locker = Connection::open(db_path(&data_dir)).unwrap();
+    locker.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let openers: Vec<_> = (0..2)
+        .map(|_| {
+            let dir = data_dir.clone();
+            std::thread::spawn(move || Storage::open(&dir).map(drop).map_err(|e| e.to_string()))
+        })
+        .collect();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    locker.execute_batch("COMMIT").unwrap();
+
+    for opener in openers {
+        opener.join().unwrap().expect("both openers succeed");
+    }
+    let storage = Storage::open(&data_dir).unwrap();
+    assert_eq!(schema_version(storage.connection()).unwrap(), 3);
+    assert_eq!(storage.count_snapshots().unwrap(), 1);
+    assert_eq!(storage.get_entry(1, "R").unwrap().unwrap().size, 5);
 }
 
 #[test]
