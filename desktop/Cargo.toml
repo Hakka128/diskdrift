@@ -1,0 +1,21 @@
+[package]
+name = "diskdrift-desktop"
+version = "0.1.0"
+edition = "2021"
+description = "Desktop app for DiskDrift: see what got big, without the terminal."
+license = "MIT"
+repository = "https://github.com/Hakka128/diskdrift"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+chrono = "0.4"
+diskdrift = { path = ".." }
+serde = { version = "1", features = ["derive"] }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+
+[dev-dependencies]
+tempfile = "3"

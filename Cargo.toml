@@ -9,6 +9,13 @@ keywords = ["disk", "filesystem", "storage", "cli", "monitoring"]
 categories = ["command-line-utilities", "filesystem"]
 readme = "README.md"
 
+# The CLI/library is the default member: plain `cargo build` / `cargo test`
+# at the repository root never build the desktop app (and its GUI toolchain).
+# Use `-p diskdrift-desktop` or `cargo tauri dev` for that.
+[workspace]
+members = [".", "desktop"]
+default-members = ["."]
+
 [dependencies]
 chrono = "0.4"
 clap = { version = "4", features = ["derive"] }
