@@ -115,6 +115,69 @@ pub fn legacy_data_exists() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::{OsStr, OsString};
+    use std::sync::{Mutex, MutexGuard};
+
+    /// The data-dir variables the tests below change.
+    const ENV_VARS: [&str; 2] = ["DISKDRIFT_DATA_DIR", "WHYBIG_DATA_DIR"];
+
+    /// The one lock shared by every test that changes the environment.
+    ///
+    /// The environment belongs to the whole process and cargo runs tests on
+    /// parallel threads, so these tests must not overlap. It has to be a single
+    /// module-level static: a `static` declared inside each test function is a
+    /// separate mutex per test and excludes nothing.
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    /// Holds [`ENV_LOCK`] for a whole test body. Both variables are cleared
+    /// when the guard is taken and put back to their earlier values when it
+    /// is dropped, including when the test panics.
+    struct EnvGuard {
+        saved: [Option<OsString>; 2],
+        _lock: MutexGuard<'static, ()>,
+    }
+
+    impl EnvGuard {
+        fn acquire() -> Self {
+            // A test that fails while holding the lock poisons it. Its guard
+            // has restored the environment by then, so carry on instead of
+            // failing every later test too.
+            let lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let guard = Self {
+                saved: ENV_VARS.map(env::var_os),
+                _lock: lock,
+            };
+            for name in ENV_VARS {
+                guard.write(name, None);
+            }
+            guard
+        }
+
+        fn set(&self, name: &str, value: impl AsRef<OsStr>) {
+            self.write(name, Some(value.as_ref()));
+        }
+
+        fn write(&self, name: &str, value: Option<&OsStr>) {
+            // SAFETY: writes to the environment are serialized by `ENV_LOCK`,
+            // which `self` holds, and the code under test reads it only
+            // through `std::env`, which is synchronized with those writes.
+            unsafe {
+                match value {
+                    Some(value) => env::set_var(name, value),
+                    None => env::remove_var(name),
+                }
+            }
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            // The lock is still held here: fields are dropped after this body.
+            for (name, saved) in ENV_VARS.iter().zip(&self.saved) {
+                self.write(name, saved.as_deref());
+            }
+        }
+    }
 
     #[test]
     fn explicit_override_wins() {
@@ -128,45 +191,30 @@ mod tests {
     #[test]
     fn env_var_is_used_when_no_override() {
         let dir = tempfile::tempdir().unwrap();
-        unsafe {
-            // SAFETY: set_var is unsound in multithreaded Rust; tests run in
-            // parallel, so guard against environment races with a mutex.
-            static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-            let _g = LOCK.lock().unwrap();
-            env::set_var("DISKDRIFT_DATA_DIR", dir.path());
-            let resolved = data_dir(None).unwrap();
-            assert_eq!(resolved, dir.path().to_path_buf());
-            env::remove_var("DISKDRIFT_DATA_DIR");
-        }
+        let env = EnvGuard::acquire();
+        env.set("DISKDRIFT_DATA_DIR", dir.path());
+        let resolved = data_dir(None).unwrap();
+        assert_eq!(resolved, dir.path().to_path_buf());
     }
 
     #[test]
     fn new_env_takes_precedence_over_legacy_env() {
         let dir = tempfile::tempdir().unwrap();
-        unsafe {
-            static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-            let _g = LOCK.lock().unwrap();
-            // Set a bogus legacy path; the real DISKDRIFT_DATA_DIR must win.
-            env::set_var("WHYBIG_DATA_DIR", dir.path().join("legacy-placeholder"));
-            env::set_var("DISKDRIFT_DATA_DIR", dir.path());
-            let resolved = data_dir(None).unwrap();
-            assert_eq!(resolved, dir.path().to_path_buf());
-            env::remove_var("DISKDRIFT_DATA_DIR");
-            env::remove_var("WHYBIG_DATA_DIR");
-        }
+        let env = EnvGuard::acquire();
+        // Set a bogus legacy path; the real DISKDRIFT_DATA_DIR must win.
+        env.set("WHYBIG_DATA_DIR", dir.path().join("legacy-placeholder"));
+        env.set("DISKDRIFT_DATA_DIR", dir.path());
+        let resolved = data_dir(None).unwrap();
+        assert_eq!(resolved, dir.path().to_path_buf());
     }
 
     #[test]
     fn legacy_env_is_a_fallback() {
         let dir = tempfile::tempdir().unwrap();
-        unsafe {
-            static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-            let _g = LOCK.lock().unwrap();
-            env::set_var("WHYBIG_DATA_DIR", dir.path());
-            let resolved = data_dir(None).unwrap();
-            assert_eq!(resolved, dir.path().to_path_buf());
-            env::remove_var("WHYBIG_DATA_DIR");
-        }
+        let env = EnvGuard::acquire();
+        env.set("WHYBIG_DATA_DIR", dir.path());
+        let resolved = data_dir(None).unwrap();
+        assert_eq!(resolved, dir.path().to_path_buf());
     }
 
     #[test]
