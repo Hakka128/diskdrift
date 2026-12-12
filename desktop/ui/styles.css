@@ -1,18 +1,34 @@
-/* DiskDrift desktop — warm palette. System fonts only: nothing is fetched. */
+/* DiskDrift desktop. System fonts only: nothing is fetched.
+   Every colour lives in the variables below; change the palette here. */
 
 :root {
-  --ground: #F5F1E8;
-  --card: #FFFDF8;
-  --sidebar: #EDE7D9;
-  --ink: #1F1D1A;
-  --ink-2: #47433C;
-  --ink-3: #6B655B;
-  --line: #E2DCCD;
-  --line-soft: #E8E2D4;
-  --control-line: #D5CEBD;
-  --grow-text: #A8492A;
-  --grow-bar: #C96A45;
-  --shrink: #2F5D7C;
+  --ground: #F8F6F0;          /* page */
+  --card: #FDFCF9;            /* cards, and light text on dark buttons */
+  --sidebar: #EDEAE1;         /* sidebar, bar tracks */
+  --ink: #181716;
+  --ink-2: #45433D;
+  --ink-3: #69665E;
+  --line: #E3E0D6;
+  --line-soft: #EAE7DE;
+  --control-line: #D2CFC4;    /* borders of buttons and menus */
+  --input-line: #918E83;      /* input borders, switch when off */
+  --grow-text: #AD4F2F;
+  --grow-bar: #D6734F;        /* growth bars, the logo's dot */
+  --shrink: #33638F;
+  --added-bg: #F6DFD3;
+  --added-ink: #7F351C;
+  --removed-bg: #DDE8F3;
+  --removed-ink: #264D73;
+  --ink-hover: #32302D;       /* dark button, hovered */
+  --ink-wash: rgba(24, 23, 22, 0.08);   /* ink at 8%: hover on bare ground */
+  --ink-wash-strong: rgba(24, 23, 22, 0.14);
+  --shadow: rgba(24, 23, 22, 0.12);
+  --scrollbar: #C9C5B9;
+  --close-hover: #C42B1C;     /* the Windows close-button red */
+  --close-active: #A92316;
+  --on-close: #FFFFFF;
+
+  --titlebar-height: 36px;
 
   --font-body: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;
   --font-serif: Georgia, 'Songti SC', SimSun, serif;
@@ -33,6 +49,7 @@ body {
   -webkit-user-select: none;
   user-select: none;
   cursor: default;
+  overflow: hidden;
 }
 
 [hidden] { display: none !important; }
@@ -48,6 +65,51 @@ button:not(:disabled) { cursor: pointer; }
 .quiet { margin: 0; font-size: 13px; color: var(--ink-3); }
 .grow { color: var(--grow-text); }
 .shrink { color: var(--shrink); }
+.strong { font-weight: 600; }
+.soft { color: var(--ink-2); }
+.selectable { -webkit-user-select: text; user-select: text; }
+
+.logo { flex: none; }
+.logo-dot { fill: var(--grow-bar); }
+.logo-ring { fill: none; stroke: var(--ink); stroke-width: 3; }
+
+/* ── title bar ─────────────────────────────────────────────────────── */
+
+/* Transparent strip over the top of the window: whatever is under it (sidebar
+   colour on the left, page colour on the right) shows through, and it is what
+   the user grabs to move the window. */
+.titlebar {
+  position: fixed;
+  z-index: 30;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--titlebar-height);
+  display: flex;
+  justify-content: flex-end;
+}
+.window-controls { display: flex; }
+.win-btn {
+  width: 46px;
+  height: var(--titlebar-height);
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+}
+.win-btn:not(:disabled) { cursor: default; }
+.win-btn:hover { background: var(--ink-wash); }
+.win-btn:active { background: var(--ink-wash-strong); }
+.win-close:hover { background: var(--close-hover); color: var(--on-close); }
+.win-close:active { background: var(--close-active); color: var(--on-close); }
+.win-btn .icon-restore { display: none; }
+.is-maximized .win-btn .icon-maximize { display: none; }
+.is-maximized .win-btn .icon-restore { display: block; }
+
+.boot { padding: 64px 36px; }
 
 /* ── frame ─────────────────────────────────────────────────────────── */
 
@@ -92,12 +154,21 @@ button:not(:disabled) { cursor: pointer; }
   color: var(--ink-3);
 }
 
-.main {
+/* The page column starts below the title bar so its scrollbar never slides
+   under the window buttons. */
+.main-col {
   flex: 1 1 0;
   min-width: 0;
+  padding-top: var(--titlebar-height);
+  display: flex;
+  flex-direction: column;
+}
+.main {
+  flex: 1 1 0;
+  min-height: 0;
   overflow-y: auto;
-  scrollbar-color: #C9C1AE transparent;
-  padding: 28px 36px 40px;
+  scrollbar-color: var(--scrollbar) transparent;
+  padding: 8px 36px 40px;
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -107,6 +178,16 @@ button:not(:disabled) { cursor: pointer; }
 .stack { flex: 1 0 auto; display: flex; flex-direction: column; gap: 28px; transition: opacity 0.15s; }
 /* Dim while a comparison is being read; the delay keeps fast loads from flickering. */
 .stack.is-busy { opacity: 0.5; transition-delay: 0.12s; }
+
+.page-title { margin: 0; font-size: clamp(36px, 4.4vw, 48px); line-height: 1.15; font-weight: 600; }
+.lead {
+  margin: 0;
+  font-size: 15px;
+  color: var(--ink-2);
+  text-wrap: pretty;
+  -webkit-user-select: text;
+  user-select: text;
+}
 
 /* ── controls ──────────────────────────────────────────────────────── */
 
@@ -118,9 +199,11 @@ button:not(:disabled) { cursor: pointer; }
   white-space: nowrap;
 }
 .btn-primary { border: 0; background: var(--ink); color: var(--card); }
-.btn-primary:hover:not(:disabled) { background: #36322C; }
+.btn-primary:hover:not(:disabled) { background: var(--ink-hover); }
 .btn-outline { border: 1px solid var(--ink); background: transparent; color: var(--ink); padding: 0 16px; }
-.btn-outline:hover:not(:disabled) { background: var(--card); }
+.btn-outline:hover:not(:disabled) { background: var(--ink-wash); }
+.btn-large { min-height: 48px; padding: 0 20px; font-size: 15px; }
+.btn-start { align-self: flex-start; }
 .btn:disabled { opacity: 0.5; }
 
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
@@ -162,7 +245,7 @@ button:not(:disabled) { cursor: pointer; }
   border: 1px solid var(--control-line);
   border-radius: 10px;
   background: var(--card);
-  box-shadow: 0 10px 28px rgba(31, 29, 26, 0.12);
+  box-shadow: 0 10px 28px var(--shadow);
 }
 .menu-item {
   min-height: 44px;
@@ -228,6 +311,36 @@ button:not(:disabled) { cursor: pointer; }
 }
 .banner-close:hover { background: var(--ground); color: var(--ink); }
 
+/* The switch from the design. */
+.switch {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 44px;
+  height: 26px;
+  margin: 0;
+  border-radius: 999px;
+  background: var(--input-line);
+  cursor: pointer;
+}
+.switch::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--card);
+  transition: left 0.15s;
+}
+.switch:checked { background: var(--ink); }
+.switch:checked::after { left: 21px; }
+.switch:disabled { cursor: default; opacity: 0.45; }
+.switch-row { min-height: 44px; display: flex; align-items: center; gap: 12px; cursor: pointer; }
+.switch-row.is-disabled { cursor: default; }
+.switch-row.is-disabled .strong { color: var(--ink-2); }
+
 /* ── hero ──────────────────────────────────────────────────────────── */
 
 .hero { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 24px 48px; }
@@ -249,6 +362,8 @@ button:not(:disabled) { cursor: pointer; }
 .chart { --up: 92px; --down: 16px; display: flex; }
 .chart-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; }
 .chart-value { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--ink-3); }
+.chart-value.grow { color: var(--grow-text); }
+.chart-value.shrink { color: var(--shrink); }
 .chart-up {
   width: 100%;
   height: var(--up);
@@ -328,8 +443,8 @@ button:not(:disabled) { cursor: pointer; }
   font-size: 12px;
   font-weight: 600;
 }
-.pill-added { background: #F3DCCB; color: #7C3219; }
-.pill-removed { background: #DCE6EC; color: #234A63; }
+.pill-added { background: var(--added-bg); color: var(--added-ink); }
+.pill-removed { background: var(--removed-bg); color: var(--removed-ink); }
 
 .more {
   width: 100%;
@@ -356,30 +471,88 @@ button:not(:disabled) { cursor: pointer; }
   color: var(--ink-2);
 }
 .foot-warning { display: flex; align-items: center; gap: 6px; }
+.warning-icon { flex: none; color: var(--grow-text); }
 
-/* ── empty / error / placeholder ───────────────────────────────────── */
+/* ── error and placeholder pages ───────────────────────────────────── */
 
-.notice { max-width: 620px; padding-top: 6vh; display: flex; flex-direction: column; gap: 16px; }
-.notice-title { margin: 0; font-size: clamp(36px, 4.4vw, 52px); line-height: 1.15; font-weight: 600; }
-.notice-text {
-  margin: 0;
-  font-size: 15px;
-  color: var(--ink-2);
-  text-wrap: pretty;
-  -webkit-user-select: text;
-  user-select: text;
+.notice { max-width: 620px; padding-top: 20px; display: flex; flex-direction: column; gap: 16px; }
+
+/* ── first run ─────────────────────────────────────────────────────── */
+
+.welcome { height: 100%; display: flex; flex-direction: column; }
+.welcome-head { flex: none; padding: 24px 36px; }
+.welcome-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-color: var(--scrollbar) transparent;
+  padding: 24px 24px 64px;
+  display: flex;
+  justify-content: center;
 }
+.welcome-col { width: 100%; max-width: 640px; height: max-content; display: flex; flex-direction: column; gap: 28px; }
+.welcome-intro { display: flex; flex-direction: column; gap: 8px; }
 
-.first-root {
-  padding: 14px 16px;
+.panel {
+  padding: 24px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 16px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--card);
 }
-.first-root-label { font-size: 12px; font-weight: 600; color: var(--ink-3); }
-.first-root-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
-.first-root-path { min-width: 0; font-size: 13.5px; overflow-wrap: anywhere; }
-.first-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+.panel-head { display: flex; flex-direction: column; gap: 4px; }
+.panel-title { margin: 0; font-size: 20px; font-weight: 600; }
+.panel-title-path { font-size: 16px; font-weight: 400; overflow-wrap: anywhere; }
+.panel-text { margin: 0; color: var(--ink-2); text-wrap: pretty; }
+.panel-error {
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--grow-bar);
+  border-radius: 10px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.note { margin: 0; font-size: 13px; color: var(--ink-2); }
+
+.options { display: flex; flex-direction: column; gap: 10px; }
+.option {
+  min-height: 44px;
+  padding: 13px 16px;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  border: 1px solid var(--control-line);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.option:has(input:checked) { border-color: var(--ink); background: var(--ground); }
+.option:has(input:focus-visible) { outline: 2px solid var(--grow-text); outline-offset: 2px; }
+.option input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--ink); }
+.option input:focus-visible { outline: none; }
+.option-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.option-title { font-weight: 600; }
+.option-path { font-weight: 400; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+.option-desc { font-size: 13px; color: var(--ink-2); }
+
+/* An indeterminate bar: the scan cannot know its total in advance. */
+.progress { position: relative; height: 6px; border-radius: 3px; background: var(--sidebar); overflow: hidden; }
+.progress::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -40%;
+  width: 40%;
+  height: 100%;
+  background: var(--grow-bar);
+  animation: progress-slide 1.4s linear infinite;
+}
+@keyframes progress-slide { from { left: -40%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) {
+  .progress::after { left: 0; width: 100%; opacity: 0.6; animation: none; }
+}
+
+.done-head { display: flex; align-items: center; gap: 12px; }
+.done-head svg { flex: none; }
+.done-facts { margin: 0; font-size: 15px; }

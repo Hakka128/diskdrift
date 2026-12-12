@@ -14,11 +14,19 @@ anything that is not local.
 - **Overview**: pick a tracked root and a range (24 hours / 7 days / 30 days)
   and see the total change, the change each snapshot brought, and the
   directories that grew and shrank.
-- **Snapshot now**: scans on a background thread and refreshes when done.
-- **First run**: with no snapshots yet, choose a folder and record the first one.
+- **Snapshot now**: scans on a background thread, can be cancelled, and
+  refreshes when done.
+- **First run**: with no snapshots yet, a three-step screen picks a folder
+  (home, the system drive, or any other), scans it, and leads into the overview.
+- **Own title bar**: the window has no system title bar. The page draws the
+  minimize / maximize / close buttons and a drag strip, so its colours run to
+  the window's top edge. The window keeps the standard resizable styles, so
+  edge resizing and Win + arrow snapping are left to Windows; the Windows 11
+  snap-layout flyout does not appear when hovering the maximize button.
 
-Directory drill-down and the snapshot list are placeholders for now. The
-interface is in Simplified Chinese.
+Directory drill-down, the snapshot list and settings (automatic snapshots,
+start with Windows, tray) are placeholders for now. The interface is in
+Simplified Chinese.
 
 ## Run it
 
@@ -48,5 +56,10 @@ The desktop crate is a workspace member but not a default one: plain
 
 - `src/overview.rs` — builds the Overview document from the library's read API.
 - `src/main.rs` — the Tauri commands (`overview`, `take_snapshot`,
-  `pick_folder`, `suggested_root`).
-- `ui/` — the page. No framework and no build step.
+  `cancel_snapshot`, `pick_folder`, `first_run_roots`).
+- `capabilities/default.json` — the only window permissions the page has:
+  drag, toggle maximize, minimize, close.
+- `ui/` — the page. No framework and no build step. Every colour is a CSS
+  variable at the top of `ui/styles.css`.
+- `icons/` — generated from `icon.svg` with `cargo tauri icon`; the 16-32 px
+  sizes come from `icon-small.svg`, which has a heavier ring.

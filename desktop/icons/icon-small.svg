@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Source for the 16-32 px icon sizes: same mark, a heavier ring and less
+       padding so it still reads at taskbar size. -->
+  <rect x="32" y="32" width="960" height="960" rx="208" fill="#F8F6F0"/>
+  <g transform="translate(128 128) scale(16)">
+    <circle cx="29" cy="19" r="14" fill="#D6734F"/>
+    <circle cx="19" cy="29" r="14" fill="none" stroke="#181716" stroke-width="4"/>
+  </g>
+</svg>

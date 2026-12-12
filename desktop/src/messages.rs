@@ -22,6 +22,7 @@ pub fn describe(err: &DiskDriftError) -> String {
             "{} 在 DiskDrift 自己的数据目录里，扫描它会把正在变大的数据库也记进去。请换一个目录。",
             path.display()
         ),
+        DiskDriftError::Cancelled => "快照已取消，没有保存任何内容。".to_string(),
         DiskDriftError::NewerSchema => {
             "这个数据库是更新版本的 DiskDrift 建的，请先升级 DiskDrift。".to_string()
         }

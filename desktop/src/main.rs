@@ -16,10 +16,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use diskdrift::config;
-use diskdrift::error::Result as LibResult;
+use diskdrift::error::{DiskDriftError, Result as LibResult};
 use diskdrift::json::JsonSnapshotReportV1;
 use diskdrift::since;
 use diskdrift::snapshot::service::SnapshotService;
+use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
@@ -31,6 +32,8 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
 struct AppState {
     /// One scan at a time: a second one would only fight the first for the disk.
     scanning: Arc<AtomicBool>,
+    /// Set by `cancel_snapshot`; the running scan checks it before every entry.
+    cancel: Arc<AtomicBool>,
 }
 
 /// Everything the Overview page shows. `since` uses the CLI's `--since`
@@ -47,29 +50,48 @@ fn overview(root: Option<String>, since: String) -> Result<overview::Overview, S
 
 /// Record a snapshot of `path` on a background thread. `on_progress` receives
 /// the number of entries visited so far; the result is the same document as
-/// `diskdrift snapshot --json`.
+/// `diskdrift snapshot --json`, or `None` when `cancel_snapshot` stopped the
+/// scan (nothing is stored then).
 #[tauri::command]
 async fn take_snapshot(
     state: State<'_, AppState>,
     path: String,
     on_progress: Channel<u64>,
-) -> Result<JsonSnapshotReportV1, String> {
+) -> Result<Option<JsonSnapshotReportV1>, String> {
     let scanning = state.scanning.clone();
     if scanning.swap(true, Ordering::SeqCst) {
         return Err("已经有一个快照在进行，等它完成再试。".to_string());
     }
-    let outcome =
-        tauri::async_runtime::spawn_blocking(move || run_snapshot(Path::new(&path), &on_progress))
-            .await;
+    let cancel = state.cancel.clone();
+    cancel.store(false, Ordering::SeqCst);
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        run_snapshot(Path::new(&path), &on_progress, &cancel)
+    })
+    .await;
     scanning.store(false, Ordering::SeqCst);
 
     match outcome {
-        Ok(result) => result.map_err(|e| messages::describe(&e)),
+        Ok(Ok(report)) => Ok(Some(report)),
+        Ok(Err(DiskDriftError::Cancelled)) => Ok(None),
+        Ok(Err(e)) => Err(messages::describe(&e)),
         Err(e) => Err(format!("快照意外中断：{e}")),
     }
 }
 
-fn run_snapshot(path: &Path, on_progress: &Channel<u64>) -> LibResult<JsonSnapshotReportV1> {
+/// Ask the running scan to stop. It ends within one entry; `take_snapshot`
+/// then resolves with `None`. Does nothing when no scan is running.
+#[tauri::command]
+fn cancel_snapshot(state: State<'_, AppState>) {
+    if state.scanning.load(Ordering::SeqCst) {
+        state.cancel.store(true, Ordering::SeqCst);
+    }
+}
+
+fn run_snapshot(
+    path: &Path,
+    on_progress: &Channel<u64>,
+    cancel: &AtomicBool,
+) -> LibResult<JsonSnapshotReportV1> {
     let data_dir = config::data_dir(None)?;
     let mut service = SnapshotService::new(data_dir)?;
 
@@ -82,7 +104,7 @@ fn run_snapshot(path: &Path, on_progress: &Channel<u64>) -> LibResult<JsonSnapsh
             let _ = on_progress.send(visited);
         }
     };
-    let outcome = service.run_snapshot(path, &mut report)?;
+    let outcome = service.run_snapshot_cancellable(path, &mut report, cancel)?;
     Ok(JsonSnapshotReportV1::build(&outcome))
 }
 
@@ -93,7 +115,7 @@ async fn pick_folder(window: WebviewWindow, start_dir: Option<String>) -> Option
         .dialog()
         .file()
         .set_parent(&window)
-        .set_title("选择要跟踪的目录");
+        .set_title("选择要追踪的目录");
     if let Some(dir) = start_dir.filter(|d| Path::new(d).is_dir()) {
         dialog = dialog.set_directory(dir);
     }
@@ -102,12 +124,29 @@ async fn pick_folder(window: WebviewWindow, start_dir: Option<String>) -> Option
     Some(path.to_string_lossy().into_owned())
 }
 
-/// A sensible folder to offer for the very first snapshot: the user's home.
+/// The folders the first-run screen offers without opening a dialog.
+#[derive(Debug, Serialize)]
+struct FirstRunRoots {
+    /// The user's home folder.
+    home: Option<String>,
+    /// The system drive root (`C:\`); Windows only.
+    system_drive: Option<String>,
+}
+
 #[tauri::command]
-fn suggested_root() -> Option<String> {
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
-    let home = PathBuf::from(home);
-    home.is_dir().then(|| home.to_string_lossy().into_owned())
+fn first_run_roots() -> FirstRunRoots {
+    let existing_dir = |path: PathBuf| path.is_dir().then(|| path.to_string_lossy().into_owned());
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .and_then(|home| existing_dir(PathBuf::from(home)));
+    let system_drive = if cfg!(windows) {
+        std::env::var("SystemDrive")
+            .ok()
+            .and_then(|drive| existing_dir(PathBuf::from(format!("{drive}\\"))))
+    } else {
+        None
+    };
+    FirstRunRoots { home, system_drive }
 }
 
 fn main() {
@@ -117,8 +156,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             overview,
             take_snapshot,
+            cancel_snapshot,
             pick_folder,
-            suggested_root
+            first_run_roots
         ])
         .run(tauri::generate_context!())
         .expect("error while running DiskDrift");

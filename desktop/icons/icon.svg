@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <rect x="64" y="64" width="896" height="896" rx="200" fill="#F5F1E8"/>
-  <rect x="72" y="72" width="880" height="880" rx="192" fill="none" stroke="#E2DCCD" stroke-width="16"/>
-  <g fill="#C96A45">
-    <rect x="252" y="612" width="92" height="156"/>
-    <rect x="394" y="484" width="92" height="284"/>
-    <rect x="536" y="356" width="92" height="412"/>
-    <rect x="678" y="228" width="92" height="540"/>
+  <!-- Light tile so the ink ring stays visible on a dark taskbar. -->
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="#F8F6F0"/>
+  <rect x="72" y="72" width="880" height="880" rx="192" fill="none" stroke="#E3E0D6" stroke-width="16"/>
+  <!-- The DiskDrift mark on its 48-unit grid, scaled 14x and centred. -->
+  <g transform="translate(176 176) scale(14)">
+    <circle cx="29" cy="19" r="14" fill="#D6734F"/>
+    <circle cx="19" cy="29" r="14" fill="none" stroke="#181716" stroke-width="3"/>
   </g>
 </svg>

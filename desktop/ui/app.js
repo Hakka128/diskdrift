@@ -23,10 +23,15 @@ const state = {
   since: RANGES.some((r) => r.id === recall(STORE_SINCE)) ? recall(STORE_SINCE) : '7d',
   data: null, // last `overview` document
   error: null, // message when `overview` failed
-  scan: null, // { path, visited } while a snapshot is running
+  scan: null, // { path, visited, cancelling } while a snapshot is running
   expanded: { grew: false, shrank: false },
-  firstRoot: null, // folder offered for the very first snapshot
-  askedSuggestion: false,
+  // First run (no snapshots yet). `welcome` is null while the app proper shows.
+  welcome: null, // 'pick' | 'scan' | 'done'
+  firstRoots: null, // { home, system_drive }: folders offered without a dialog
+  firstChoice: null, // 'home' | 'drive' | 'other'
+  otherRoot: null, // last folder picked through "其他目录"
+  firstReport: null, // the first snapshot's report, for the "done" card
+  welcomeError: null,
   loadSeq: 0,
 };
 
@@ -160,6 +165,10 @@ async function load({ quiet = false } = {}) {
     if (data.current) {
       state.root = data.current.root;
       remember(STORE_ROOT, state.root);
+      // Snapshots appeared while the first-run screen was waiting (the CLI).
+      if (state.welcome === 'pick') state.welcome = null;
+    } else if (state.welcome !== 'scan') {
+      state.welcome = 'pick';
     }
   } catch (err) {
     if (seq !== state.loadSeq) return;
@@ -169,20 +178,33 @@ async function load({ quiet = false } = {}) {
   render();
 }
 
+/** Show a problem where the user is looking: the first-run card or the banner. */
+function reportProblem(text) {
+  if (state.welcome !== null) {
+    state.welcomeError = text;
+    render();
+  } else {
+    showBanner('error', text);
+  }
+}
+
 async function pickFolder(startDir) {
   try {
     return await tauri.core.invoke('pick_folder', { startDir: startDir || null });
   } catch (err) {
-    showBanner('error', `打不开选择目录的窗口：${err}`);
+    reportProblem(`打不开选择目录的窗口：${err}`);
     return null;
   }
 }
 
 async function startSnapshot(path) {
   if (state.scan || !path) return;
-  state.scan = { path, visited: 0 };
+  const firstRun = state.welcome !== null;
+  state.scan = { path, visited: 0, cancelling: false };
+  state.welcomeError = null;
+  if (firstRun) state.welcome = 'scan';
   hideBanner();
-  renderScan();
+  render();
 
   const progress = new tauri.core.Channel();
   progress.onmessage = (visited) => {
@@ -193,40 +215,85 @@ async function startSnapshot(path) {
 
   try {
     const report = await tauri.core.invoke('take_snapshot', { path, onProgress: progress });
-    state.root = report.root;
-    remember(STORE_ROOT, report.root);
-    state.expanded = { grew: false, shrank: false };
-    showBanner(
-      'ok',
-      `快照 #${report.snapshot_id} 已保存：${formatSize(report.total_size_bytes)}，` +
-        `${formatCount(report.dir_count)} 个目录，用时 ${formatDuration(report.scan_duration_ms)}。`,
-    );
+    if (report === null) {
+      // Cancelled: nothing was stored.
+      if (firstRun) state.welcome = 'pick';
+      else showBanner('ok', '已取消，这次快照没有保存。');
+    } else {
+      state.root = report.root;
+      remember(STORE_ROOT, report.root);
+      state.expanded = { grew: false, shrank: false };
+      if (firstRun) {
+        state.firstReport = report;
+        state.welcome = 'done';
+      } else {
+        showBanner(
+          'ok',
+          `快照 #${report.snapshot_id} 已保存：${formatSize(report.total_size_bytes)}，` +
+            `${formatCount(report.dir_count)} 个目录，用时 ${formatDuration(report.scan_duration_ms)}。`,
+        );
+      }
+    }
   } catch (err) {
-    showBanner('error', `快照没有成功：${err}`);
+    if (firstRun) state.welcome = 'pick';
+    reportProblem(`快照没有成功：${err}`);
   } finally {
     state.scan = null;
-    renderScan();
-    await load();
+    render();
+    await load({ quiet: true });
   }
+}
+
+/** Ask the running scan to stop; `take_snapshot` then resolves with null. */
+async function cancelSnapshot() {
+  if (!state.scan || state.scan.cancelling) return;
+  state.scan.cancelling = true;
+  renderScan();
+  try {
+    await tauri.core.invoke('cancel_snapshot');
+  } catch {
+    // Nothing to undo: the scan simply runs to its end.
+  }
+}
+
+/** Start the first snapshot of whichever folder the first-run card has selected. */
+async function startFirstSnapshot() {
+  const roots = state.firstRoots || {};
+  let path = null;
+  if (state.firstChoice === 'home') {
+    path = roots.home;
+  } else if (state.firstChoice === 'drive') {
+    path = roots.system_drive;
+  } else {
+    path = await pickFolder(state.otherRoot || roots.home);
+    if (path) state.otherRoot = path;
+  }
+  if (path) startSnapshot(path);
 }
 
 // ── rendering ────────────────────────────────────────────────────────
 
 function render() {
   const { data, error } = state;
-  renderSidebar();
+  const ready = Boolean(data || error);
+  const welcome = ready && !error && state.welcome !== null;
 
-  $('ov-loading').hidden = Boolean(data || error);
-  $('ov-error').hidden = !error;
-  $('ov-empty').hidden = Boolean(error) || !data || Boolean(data.current);
-  $('ov-content').hidden = Boolean(error) || !data || !data.current;
+  $('boot').hidden = ready;
+  $('welcome').hidden = !welcome;
+  $('app').hidden = !ready || welcome;
 
-  if (error) {
-    $('ov-error-text').textContent = error;
-  } else if (data && data.current) {
-    renderContent(data.current);
-  } else if (data) {
-    renderEmpty();
+  if (welcome) {
+    renderWelcome();
+  } else if (ready) {
+    renderSidebar();
+    $('ov-error').hidden = !error;
+    $('ov-content').hidden = Boolean(error) || !data || !data.current;
+    if (error) {
+      $('ov-error-text').textContent = error;
+    } else if (data.current) {
+      renderContent(data.current);
+    }
+    $('settings-data-dir').textContent = data ? data.status.data_dir : '';
   }
   renderScan();
 }
@@ -242,48 +309,129 @@ function renderSidebar() {
   $('db-summary').textContent = text;
 }
 
-function renderEmpty() {
-  $('first-root-path').textContent = state.firstRoot || '还没有选';
-  $('first-root-pick').textContent = state.firstRoot ? '换一个目录…' : '选择目录…';
-  if (state.firstRoot || state.askedSuggestion) return;
+/** First run: pick a folder → scanning → the first snapshot is in. */
+function renderWelcome() {
+  const step = state.welcome;
+  $('welcome-pick').hidden = step !== 'pick';
+  $('welcome-scan').hidden = step !== 'scan';
+  $('welcome-done').hidden = step !== 'done';
 
-  state.askedSuggestion = true;
+  const error = $('welcome-error');
+  error.hidden = !state.welcomeError;
+  error.textContent = state.welcomeError || '';
+
+  if (step === 'pick') ensureWelcomeOptions();
+  if (step === 'done' && state.firstReport) {
+    const report = state.firstReport;
+    $('welcome-done-facts').textContent =
+      `${formatSize(report.total_size_bytes)} · ${formatCount(report.dir_count)} 个目录` +
+      ` · 用时 ${formatDuration(report.scan_duration_ms)}`;
+  }
+}
+
+/** Ask the backend once which folders to offer, then build the radio list. */
+function ensureWelcomeOptions() {
+  if (state.firstRoots !== null) return;
+  state.firstRoots = {};
   tauri.core
-    .invoke('suggested_root')
-    .then((suggested) => {
-      if (suggested && !state.firstRoot) {
-        state.firstRoot = suggested;
-        render();
-      }
-    })
-    .catch(() => {});
+    .invoke('first_run_roots')
+    .catch(() => ({}))
+    .then((roots) => {
+      state.firstRoots = roots;
+      buildWelcomeOptions();
+      renderScan();
+    });
+}
+
+function buildWelcomeOptions() {
+  const roots = state.firstRoots;
+  const options = [];
+  if (roots.home) {
+    options.push({
+      id: 'home',
+      title: '我的用户文件夹',
+      path: roots.home,
+      desc: '文档、下载、桌面和各个程序的数据都在这里。推荐从这里开始。',
+    });
+  }
+  if (roots.system_drive) {
+    options.push({
+      id: 'drive',
+      title: `整个 ${roots.system_drive.replace(/[:\\/]+$/, '')} 盘`,
+      path: roots.system_drive,
+      desc: '最全面，第一次扫描会久一些。',
+    });
+  }
+  options.push({
+    id: 'other',
+    title: '其他目录',
+    path: null,
+    desc: '点下面的按钮后，从文件夹选择框里挑一个。',
+  });
+
+  state.firstChoice = options[0].id;
+  $('welcome-options').replaceChildren(
+    ...options.map((option) => {
+      const input = el('input', { type: 'radio', name: 'first-root', value: option.id });
+      input.checked = option.id === state.firstChoice;
+      input.addEventListener('change', () => {
+        state.firstChoice = option.id;
+      });
+      return el(
+        'label',
+        { class: 'option' },
+        input,
+        el(
+          'span',
+          { class: 'option-text' },
+          el(
+            'span',
+            { class: 'option-title' },
+            option.title,
+            option.path ? ' ' : null,
+            option.path ? el('span', { class: 'mono option-path', text: option.path }) : null,
+          ),
+          el('span', { class: 'option-desc', text: option.desc }),
+        ),
+      );
+    }),
+  );
 }
 
 function renderScan() {
-  const scanning = Boolean(state.scan);
+  const scan = state.scan;
+  const scanning = Boolean(scan);
+  const cancelling = scanning && scan.cancelling;
   const current = state.data && state.data.current;
-  let progress = '';
-  if (scanning) {
-    const elsewhere = current && state.scan.path !== current.root ? ` ${state.scan.path}` : '';
-    progress = state.scan.visited
-      ? `正在扫描${elsewhere}，已看过 ${formatCount(state.scan.visited)} 项…`
-      : `正在扫描${elsewhere}…`;
-  }
+  const counted = scanning && scan.visited ? `已扫描 ${formatCount(scan.visited)} 个文件和目录` : '';
 
+  // Toolbar of the overview page.
+  let status = '';
+  if (cancelling) {
+    status = '正在取消…';
+  } else if (scanning) {
+    // Name the folder only when it is not the one on screen.
+    const elsewhere = current && scan.path !== current.root ? scan.path : '';
+    if (counted) status = elsewhere ? `${elsewhere}：${counted}…` : `${counted}…`;
+    else status = elsewhere ? `正在扫描 ${elsewhere}…` : '正在扫描…';
+  } else if (current) {
+    status = `上次快照：${formatWhen(current.latest.created_at, new Date())}`;
+  }
+  $('scan-status').textContent = status;
   const now = $('snapshot-now');
   now.disabled = scanning;
   now.textContent = scanning ? '正在快照…' : '立即快照';
-  $('scan-status').textContent = scanning
-    ? progress
-    : current
-      ? `上次快照：${formatWhen(current.latest.created_at, new Date())}`
-      : '';
+  const cancel = $('snapshot-cancel');
+  cancel.hidden = !scanning;
+  cancel.disabled = cancelling;
 
-  const first = $('first-snapshot');
-  first.disabled = scanning || !state.firstRoot;
-  first.textContent = scanning ? '正在快照…' : '拍第一张快照';
-  $('first-root-pick').disabled = scanning;
-  $('first-progress').textContent = progress;
+  // First-run cards.
+  $('welcome-start').disabled = scanning || !state.firstChoice;
+  $('welcome-scan-path').textContent = scanning ? scan.path : '';
+  $('welcome-scan-count').textContent = counted ? `${counted}。` : '';
+  const stop = $('welcome-cancel');
+  stop.disabled = cancelling;
+  stop.textContent = cancelling ? '正在取消…' : '取消';
 }
 
 function renderRange() {
@@ -297,7 +445,7 @@ function renderContent(current) {
   $('root-path').textContent = current.root;
   const rootButton = $('root-button');
   rootButton.title = current.root;
-  rootButton.setAttribute('aria-label', `切换根目录，当前 ${current.root}`);
+  rootButton.setAttribute('aria-label', `切换追踪的目录，当前 ${current.root}`);
   renderRange();
 
   const comparison = current.comparison;
@@ -640,6 +788,41 @@ function showView(view) {
   }
 }
 
+/**
+ * The window has no system title bar: wire up our own minimize / maximize /
+ * close buttons. Dragging and double-click-to-maximize need no code here; the
+ * `data-tauri-drag-region` strip in the page gets them from Tauri.
+ */
+function initWindowControls() {
+  const appWindow = tauri.window.getCurrentWindow();
+  const run = (action) => () => {
+    action().catch(() => {});
+  };
+  $('win-min').addEventListener('click', run(() => appWindow.minimize()));
+  $('win-max').addEventListener('click', run(() => appWindow.toggleMaximize()));
+  $('win-close').addEventListener('click', run(() => appWindow.close()));
+
+  // Show the "restore" glyph while maximized.
+  const sync = async () => {
+    let maximized;
+    try {
+      maximized = await appWindow.isMaximized();
+    } catch {
+      return;
+    }
+    document.body.classList.toggle('is-maximized', maximized);
+    const label = maximized ? '向下还原' : '最大化';
+    $('win-max').setAttribute('aria-label', label);
+    $('win-max').title = label;
+  };
+  let pending = null;
+  window.addEventListener('resize', () => {
+    window.clearTimeout(pending);
+    pending = window.setTimeout(sync, 60);
+  });
+  sync();
+}
+
 function init() {
   for (const item of document.querySelectorAll('.nav-item')) {
     item.addEventListener('click', () => showView(item.dataset.view));
@@ -652,6 +835,8 @@ function init() {
     $('ov-retry').hidden = true;
     return;
   }
+
+  initWindowControls();
 
   $('range').replaceChildren(
     ...RANGES.map((range) => {
@@ -674,14 +859,16 @@ function init() {
     if (current) startSnapshot(current.root);
   });
 
-  $('first-root-pick').addEventListener('click', async () => {
-    const picked = await pickFolder(state.firstRoot);
-    if (picked) {
-      state.firstRoot = picked;
-      render();
-    }
+  $('snapshot-cancel').addEventListener('click', cancelSnapshot);
+
+  $('welcome-start').addEventListener('click', startFirstSnapshot);
+  $('welcome-cancel').addEventListener('click', cancelSnapshot);
+  $('welcome-enter').addEventListener('click', () => {
+    state.welcome = null;
+    state.firstReport = null;
+    showView('overview');
+    render();
   });
-  $('first-snapshot').addEventListener('click', () => startSnapshot(state.firstRoot));
 
   for (const kind of ['grew', 'shrank']) {
     $(`${kind}-more`).addEventListener('click', () => {
