@@ -46,6 +46,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   time the window opens at start-up, and a first run of one page per step:
   hello, fast scans, the directory to track and its first snapshot, and
   whether to take one every day.
+- Desktop app: someone who used an older version sees, once, a guide with
+  only the new settings that apply (fast scans not set up, daily snapshots
+  off), one page each; skipping it counts as seen.
 
 ### Changed
 

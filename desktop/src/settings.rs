@@ -85,6 +85,9 @@ pub struct Settings {
     /// The user answered "以后再说" to the offer to set fast scans up: the app
     /// does not offer it again by itself.
     pub fast_scan_declined: bool,
+    /// The guide has been shown: the first run's for a new user, or, once,
+    /// the new settings' for someone who used an older version.
+    pub guide_seen: bool,
 }
 
 impl Default for Settings {
@@ -99,6 +102,7 @@ impl Default for Settings {
             tray_hint_shown: false,
             fast_scan: true,
             fast_scan_declined: false,
+            guide_seen: false,
         }
     }
 }
@@ -130,6 +134,7 @@ impl Settings {
             "fast_scan_declined={}\n",
             flag(self.fast_scan_declined)
         ));
+        text.push_str(&format!("guide_seen={}\n", flag(self.guide_seen)));
         for root in &self.auto_off_roots {
             text.push_str(&format!("auto_off_root={root}\n"));
         }
@@ -163,6 +168,7 @@ impl Settings {
                 "fast_scan_declined" => {
                     settings.fast_scan_declined = flag.unwrap_or(settings.fast_scan_declined)
                 }
+                "guide_seen" => settings.guide_seen = flag.unwrap_or(settings.guide_seen),
                 "frequency" => {
                     settings.frequency = Frequency::parse(value).unwrap_or(settings.frequency)
                 }
@@ -212,6 +218,7 @@ mod tests {
         assert!(!settings.start_in_tray);
         assert!(settings.fast_scan, "fast scans are on unless turned off");
         assert!(!settings.fast_scan_declined);
+        assert!(!settings.guide_seen);
         assert!(settings.root_is_automatic("anything"));
         assert!(!path(td.path()).exists(), "reading creates nothing");
     }
@@ -232,6 +239,7 @@ mod tests {
             tray_hint_shown: true,
             fast_scan: false,
             fast_scan_declined: true,
+            guide_seen: true,
         };
         // Paths keep their spaces, `=` and non-ASCII characters.
         settings.set_root_automatic(r"D:\My Files\a=b", false);

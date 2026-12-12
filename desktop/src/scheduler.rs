@@ -89,7 +89,7 @@ fn unquote(text: &str) -> &str {
 
 /// Split arguments as [`task_arguments`] writes them: words separated by
 /// spaces, where a double-quoted word may contain spaces.
-fn argument_words(text: &str) -> Vec<String> {
+pub(crate) fn argument_words(text: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut word = String::new();
     let (mut quoted, mut in_word) = (false, false);
