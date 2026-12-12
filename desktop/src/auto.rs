@@ -72,6 +72,7 @@ pub fn run(data_dir: &Path, now_ms: i64, patience: Duration) -> RunReport {
     }
 
     // Wait for a manual snapshot, clean-up or compaction in the app to end.
+    let waited_since = std::time::Instant::now();
     let lock = match WriterLock::acquire_within(data_dir, patience, LOCK_PAUSE) {
         Ok(Some(lock)) => lock,
         Ok(None) => {
@@ -87,6 +88,13 @@ pub fn run(data_dir: &Path, now_ms: i64, patience: Duration) -> RunReport {
             return report;
         }
     };
+
+    // The wait can take minutes, and the user may have switched automatic
+    // snapshots off meanwhile: decide on the settings as they are now.
+    let now_ms = now_ms + i64::try_from(waited_since.elapsed().as_millis()).unwrap_or(0);
+    if !settings::load(data_dir).auto_snapshot {
+        return RunReport::nothing("自动快照在等待期间被关掉了，这次没有拍。");
+    }
 
     // Read the roots after the wait: what the app just recorded counts.
     let roots = match Storage::open_if_exists(data_dir).and_then(|storage| match storage {
@@ -106,10 +114,16 @@ pub fn run(data_dir: &Path, now_ms: i64, patience: Duration) -> RunReport {
 
     let mut report = RunReport::default();
     for root in roots {
+        // Each scan can take a while; a switch flipped during one counts for
+        // the roots still to come.
+        let settings = settings::load(data_dir);
         let latest_ms = chrono::DateTime::parse_from_rfc3339(&root.latest.created_at)
             .map(|at| at.timestamp_millis())
             .unwrap_or(0);
-        if !settings.root_is_automatic(&root.root) || now_ms - latest_ms < RECENT_MS {
+        if !settings.auto_snapshot
+            || !settings.root_is_automatic(&root.root)
+            || now_ms - latest_ms < RECENT_MS
+        {
             report.skipped.push(root.root);
             continue;
         }
@@ -210,10 +224,14 @@ pub struct RootAuto {
 }
 
 /// Put the settings, the tracked roots and the task as found together.
+/// `scheduler_answers` is false when no task was found and Task Scheduler
+/// did not answer either, so "the task is gone" cannot be told apart from
+/// "the scheduler is not running".
 pub fn describe(
     settings: &Settings,
     roots: &[String],
     task: Option<&scheduler::TaskInfo>,
+    scheduler_answers: bool,
     program: &Path,
     data_dir: &Path,
     last_run: Option<LastRun>,
@@ -226,6 +244,10 @@ pub fn describe(
     });
 
     let problem = match task {
+        None if settings.auto_snapshot && !scheduler_answers => Some(
+            "读不了 Windows 的任务计划（任务计划服务可能没有在运行），没法确认自动快照的任务还在不在。"
+                .to_string(),
+        ),
         None if settings.auto_snapshot => Some(
             "任务计划里的自动快照任务不见了（可能被手动删掉了），所以现在不会自动拍。再打开一次开关会重新创建。"
                 .to_string(),
@@ -235,8 +257,9 @@ pub fn describe(
             Some("自动快照任务在 Windows 的任务计划里被停用了，所以现在不会自动拍。再打开一次开关会重新启用。".to_string())
         }
         Some(task) if !task.runs(program, data_dir) => Some(format!(
-            "自动快照任务指向的是另一个位置的程序或数据：{}。再保存一次设置会改成现在这个。",
-            task.command
+            "自动快照任务指向的是另一个位置的程序或数据：{}，数据 {}。再保存一次设置会改成现在这个。",
+            task.command,
+            task.data_dir_argument().unwrap_or_else(|| "（没有指定）".to_string())
         )),
         Some(task) if task.schedule.is_none() => {
             Some("自动快照任务的时间在任务计划里被改成了这里选不了的样子。再保存一次设置会改回每天或每周。".to_string())
@@ -398,6 +421,45 @@ mod tests {
         );
     }
 
+    /// Start a run that has to wait for the writer lock, change the settings
+    /// while it waits, then let it go.
+    fn run_after_changing_settings_while_waiting(
+        change: impl FnOnce(&mut Settings, &str),
+    ) -> (RunReport, i64) {
+        let data = TempDir::new().unwrap();
+        let (_tree, root) = tracked(data.path(), 24 * HOUR_MS);
+        enable(data.path());
+        let busy = WriterLock::try_acquire(data.path()).unwrap().unwrap();
+        let dir = data.path().to_path_buf();
+        let waiting = std::thread::spawn(move || run(&dir, NOW, Duration::from_secs(30)));
+        std::thread::sleep(Duration::from_millis(300));
+        let mut settings = settings::load(data.path());
+        change(&mut settings, &root);
+        settings::save(data.path(), &settings).unwrap();
+        drop(busy);
+        let report = waiting.join().unwrap();
+        (report, count(data.path()))
+    }
+
+    #[test]
+    fn switching_automatic_snapshots_off_while_a_run_waits_stops_it() {
+        let (report, snapshots) =
+            run_after_changing_settings_while_waiting(|settings, _| settings.auto_snapshot = false);
+        assert!(report.taken.is_empty(), "{report:?}");
+        assert_eq!(report.exit_code(), 0);
+        assert_eq!(snapshots, 1, "no snapshot after the switch went off");
+    }
+
+    #[test]
+    fn switching_a_directory_off_while_a_run_waits_skips_it() {
+        let (report, snapshots) = run_after_changing_settings_while_waiting(|settings, root| {
+            settings.set_root_automatic(root, false)
+        });
+        assert!(report.taken.is_empty(), "{report:?}");
+        assert_eq!(report.skipped.len(), 1);
+        assert_eq!(snapshots, 1);
+    }
+
     #[test]
     fn the_last_run_record_round_trips() {
         let data = TempDir::new().unwrap();
@@ -446,7 +508,7 @@ mod tests {
         };
         let roots = vec!["R".to_string(), "S".to_string()];
         let look = |settings: &Settings, task: Option<&TaskInfo>| {
-            describe(settings, &roots, task, program, data_dir, None)
+            describe(settings, &roots, task, true, program, data_dir, None)
         };
 
         // In step: active, no complaint, and the task's schedule is shown.
@@ -492,6 +554,27 @@ mod tests {
     }
 
     #[test]
+    fn a_scheduler_that_does_not_answer_is_not_called_a_missing_task() {
+        let wanted = Settings {
+            auto_snapshot: true,
+            ..Settings::default()
+        };
+        let state = describe(
+            &wanted,
+            &[],
+            None,
+            false,
+            Path::new("p"),
+            Path::new("d"),
+            None,
+        );
+        assert!(!state.active);
+        let problem = state.problem.unwrap();
+        assert!(problem.contains("读不了"), "{problem}");
+        assert!(!problem.contains("不见了"), "{problem}");
+    }
+
+    #[test]
     fn each_root_shows_its_own_switch() {
         let mut settings = Settings::default();
         settings.set_root_automatic("S", false);
@@ -500,6 +583,7 @@ mod tests {
             &settings,
             &roots,
             None,
+            true,
             Path::new("p"),
             Path::new("d"),
             None,

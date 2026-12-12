@@ -271,6 +271,29 @@ impl Storage {
         path: &str,
         limit: i64,
     ) -> Result<Vec<(i64, i64, u64)>> {
+        self.history_series(root, path, (i64::MIN, i64::MAX), limit)
+    }
+
+    /// Like [`Storage::get_history_series`], limited to the snapshots whose id
+    /// lies in `first_id..=last_id`; `limit` keeps the newest of those.
+    pub fn get_history_series_between(
+        &self,
+        root: &str,
+        path: &str,
+        first_id: i64,
+        last_id: i64,
+        limit: i64,
+    ) -> Result<Vec<(i64, i64, u64)>> {
+        self.history_series(root, path, (first_id, last_id), limit)
+    }
+
+    fn history_series(
+        &self,
+        root: &str,
+        path: &str,
+        (first_id, last_id): (i64, i64),
+        limit: i64,
+    ) -> Result<Vec<(i64, i64, u64)>> {
         let ids = self.path_ids_any_case(path)?;
         // The ids are integers from our own table, so listing them inline is
         // safe; the first is the exact spelling when it exists.
@@ -288,10 +311,10 @@ impl Storage {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT s.id, s.created_at, {size}
              FROM snapshots s
-             WHERE s.root_path = ?1
-             ORDER BY s.id DESC LIMIT ?2"
+             WHERE s.root_path = ?1 AND s.id BETWEEN ?2 AND ?3
+             ORDER BY s.id DESC LIMIT ?4"
         ))?;
-        let rows = stmt.query_map(rusqlite::params![root, limit], |r| {
+        let rows = stmt.query_map(rusqlite::params![root, first_id, last_id, limit], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, i64>(1)?,

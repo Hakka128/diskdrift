@@ -40,6 +40,28 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   upgrade step re-reads the schema version once it holds the write lock.
 - A database from a newer DiskDrift is refused before anything in it is
   changed; it used to be switched to WAL mode first.
+- Desktop app: switching automatic snapshots off, or a directory's "自动拍"
+  switch, while a scheduled run is waiting for the app to finish writing now
+  stops that run (or skips that directory). It used to go ahead with the
+  settings it had read before waiting.
+- Desktop app, settings page, automatic snapshots:
+  - the check that the scheduled task points at this program and data
+    folder compares whole paths (a task using `D:\data-old` passed as
+    `D:\data`) and reads Chinese paths correctly;
+  - a task whose only trigger is disabled in Task Scheduler shows as off;
+  - only the schedules the app offers (every day, or every week on Monday)
+    are shown as such; a task changed to, say, every two weeks on Friday is
+    reported instead of being shown as weekly on Monday;
+  - when no task is found and Task Scheduler does not answer either, the page
+    says it cannot tell instead of calling the task deleted.
+- Desktop app: comparing two hand-picked snapshots from early in a long
+  history (more than 10,000 snapshots of one directory) shows the size chart;
+  it used to be empty.
+
+### Changed
+
+- CI checks the formatting of the whole workspace and runs the desktop app's
+  clippy and tests on Windows; before, only the CLI was checked.
 
 ### Documentation
 

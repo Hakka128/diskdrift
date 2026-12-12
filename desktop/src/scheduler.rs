@@ -49,33 +49,96 @@ pub struct Schedule {
 /// What Task Scheduler actually holds under [`task_name`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskInfo {
-    /// The task is enabled (a user can disable it in Task Scheduler).
+    /// The task will run: it is enabled, and so is its trigger (a user can
+    /// disable either in Task Scheduler).
     pub enabled: bool,
-    /// `None` when the trigger is no longer a plain daily / weekly one.
+    /// `None` unless the trigger is exactly what this app sets up: every day,
+    /// or every week on Monday, at one time.
     pub schedule: Option<Schedule>,
     pub command: String,
     pub arguments: String,
 }
 
 impl TaskInfo {
-    /// Whether the task starts `program` on `data_dir`. Compared on their
-    /// ASCII letters only: `schtasks` prints other characters in whatever
-    /// code page the console has.
+    /// Whether the task starts `program` on `data_dir`: the whole paths are
+    /// compared, ignoring case as Windows does. A `?` in the task's text is a
+    /// character the console could not print and stands for it.
     pub fn runs(&self, program: &Path, data_dir: &Path) -> bool {
-        let same = |a: &str, b: &str| ascii_skeleton(a) == ascii_skeleton(b);
-        same(&self.command, &program.to_string_lossy())
-            && ascii_skeleton(&self.arguments)
-                .contains(&ascii_skeleton(&data_dir.to_string_lossy()))
-            && self.arguments.contains(RUN_ARGUMENT)
+        let words = argument_words(&self.arguments);
+        same_path(unquote(&self.command), &program.to_string_lossy())
+            && words.iter().any(|word| word == RUN_ARGUMENT)
+            && words.windows(2).any(|pair| {
+                pair[0] == DATA_DIR_ARGUMENT && same_path(&pair[1], &data_dir.to_string_lossy())
+            })
+    }
+
+    /// The data directory the task passes, as printed.
+    pub fn data_dir_argument(&self) -> Option<String> {
+        let words = argument_words(&self.arguments);
+        let at = words.iter().position(|word| word == DATA_DIR_ARGUMENT)?;
+        words.get(at + 1).cloned()
     }
 }
 
-fn ascii_skeleton(text: &str) -> String {
-    text.chars()
-        // `?` is what an unrepresentable character is printed as.
-        .filter(|c| c.is_ascii_graphic() && *c != '"' && *c != '?')
-        .map(|c| c.to_ascii_lowercase())
-        .collect()
+fn unquote(text: &str) -> &str {
+    let text = text.trim();
+    text.strip_prefix('"')
+        .and_then(|inner| inner.strip_suffix('"'))
+        .unwrap_or(text)
+}
+
+/// Split arguments as [`task_arguments`] writes them: words separated by
+/// spaces, where a double-quoted word may contain spaces.
+fn argument_words(text: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let (mut quoted, mut in_word) = (false, false);
+    for c in text.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                in_word = true;
+            }
+            c if c.is_whitespace() && !quoted => {
+                if in_word {
+                    words.push(std::mem::take(&mut word));
+                    in_word = false;
+                }
+            }
+            c => {
+                word.push(c);
+                in_word = true;
+            }
+        }
+    }
+    if in_word {
+        words.push(word);
+    }
+    words
+}
+
+/// Whether `printed` (from `schtasks`) is the path `ours`, ignoring case.
+/// `?` cannot occur in a Windows path; the console prints it for characters
+/// its code page lacks, one or two per character, so a run of them stands
+/// for a run of non-ASCII characters.
+fn same_path(printed: &str, ours: &str) -> bool {
+    fn matches(p: &[char], o: &[char]) -> bool {
+        match (p.first(), o.first()) {
+            (None, None) => true,
+            (Some('?'), Some(c)) if !c.is_ascii() => {
+                let marks = p.iter().take_while(|&&c| c == '?').count();
+                let wide = o.iter().take_while(|c| !c.is_ascii()).count();
+                (1..=wide).any(|n| n <= marks && marks <= 2 * n && matches(&p[marks..], &o[n..]))
+            }
+            (Some(a), Some(b)) => {
+                a.to_lowercase().eq(b.to_lowercase()) && matches(&p[1..], &o[1..])
+            }
+            _ => false,
+        }
+    }
+    let p: Vec<char> = printed.chars().collect();
+    let o: Vec<char> = ours.chars().collect();
+    matches(&p, &o)
 }
 
 /// The arguments the task passes to the program.
@@ -174,33 +237,68 @@ pub fn parse_task_xml(xml: &str) -> Option<TaskInfo> {
     let arguments = element(xml, "Arguments")
         .map(xml_unescape)
         .unwrap_or_default();
-    // `<Enabled>` also appears inside the trigger; the task's own is in Settings.
-    let enabled = element(xml, "Settings")
-        .and_then(|settings| element(settings, "Enabled"))
-        .is_none_or(|value| value == "true");
-
-    let frequency = if xml.contains("<ScheduleByDay>") {
-        Some(Frequency::Daily)
-    } else if xml.contains("<ScheduleByWeek>") {
-        Some(Frequency::Weekly)
-    } else {
-        None
-    };
-    // "2020-01-01T09:00:00": the time of day is characters 11..16.
-    let time = element(xml, "StartBoundary")
-        .and_then(|start| start.get(11..16))
-        .and_then(TimeOfDay::parse);
-    let schedule = match (frequency, time) {
-        (Some(frequency), Some(time)) => Some(Schedule { frequency, time }),
-        _ => None,
-    };
+    // Task Scheduler leaves `<Enabled>` out while it is true. The task's own
+    // is in Settings; the trigger has another.
+    let is_on = |block: &str| element(block, "Enabled").is_none_or(|value| value == "true");
+    let task_on = element(xml, "Settings").is_none_or(is_on);
+    let triggers = element(xml, "Triggers").unwrap_or_default();
+    let trigger = sole_calendar_trigger(triggers);
+    let enabled = task_on
+        && match trigger {
+            Some(trigger) => is_on(trigger),
+            // Triggers this app never writes: which of them would fire is
+            // not worth working out, so any trigger at all counts.
+            None => !triggers.is_empty(),
+        };
 
     Some(TaskInfo {
         enabled,
-        schedule,
+        schedule: trigger.and_then(parse_schedule),
         command,
         arguments,
     })
+}
+
+/// The inside of the only trigger, when that is a calendar trigger.
+fn sole_calendar_trigger(triggers: &str) -> Option<&str> {
+    let inner = triggers
+        .trim()
+        .strip_prefix("<CalendarTrigger>")?
+        .strip_suffix("</CalendarTrigger>")?;
+    (!inner.contains("CalendarTrigger>")).then_some(inner)
+}
+
+/// The schedule this app offers, or `None` for anything else: an interval
+/// other than 1, other days of the week, or a repetition within the day.
+fn parse_schedule(trigger: &str) -> Option<Schedule> {
+    if trigger.contains("<Repetition>") {
+        return None;
+    }
+    // "2020-01-01T09:00:00": the time of day is characters 11..16.
+    let time = element(trigger, "StartBoundary")
+        .and_then(|start| start.get(11..16))
+        .and_then(TimeOfDay::parse)?;
+    // An interval Task Scheduler leaves out is 1.
+    let interval =
+        |block: &str, name: &str| element(block, name).map_or(Some(1), |n| n.parse::<u32>().ok());
+    let frequency = match (
+        element(trigger, "ScheduleByDay"),
+        element(trigger, "ScheduleByWeek"),
+    ) {
+        (Some(by_day), None) => {
+            (interval(by_day, "DaysInterval")? == 1).then_some(Frequency::Daily)?
+        }
+        (None, Some(by_week)) => {
+            let days: String = element(by_week, "DaysOfWeek")?
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            (interval(by_week, "WeeksInterval")? == 1 && days == "<Monday/>")
+                .then_some(Frequency::Weekly)?
+        }
+        _ => return None,
+    };
+    Some(Schedule { frequency, time })
 }
 
 /// Whether this platform has the scheduler at all.
@@ -208,9 +306,18 @@ pub fn supported() -> bool {
     cfg!(windows)
 }
 
-/// The task as the system has it; `None` when there is no such task.
+/// The task as the system has it; `None` when there is no such task, or when
+/// Task Scheduler could not be asked at all (see [`reachable`]).
 pub fn query() -> io::Result<Option<TaskInfo>> {
     imp::query()
+}
+
+/// Whether Task Scheduler answers at all. `schtasks` fails the same way for
+/// "no such task" and for a scheduler that is not running, so when it matters
+/// whether a task is really gone, ask this too. It lists every task, which
+/// takes about half a second.
+pub fn reachable() -> bool {
+    imp::reachable()
 }
 
 /// Create the task, or replace it when it exists.
@@ -236,6 +343,9 @@ mod imp {
 
     pub fn query() -> io::Result<Option<TaskInfo>> {
         Ok(None)
+    }
+    pub fn reachable() -> bool {
+        false
     }
     pub fn register(_: &Path, _: &Path, _: Schedule) -> io::Result<()> {
         Err(unsupported())
@@ -269,15 +379,50 @@ mod imp {
             .output()
     }
 
-    /// `schtasks` prints XML as UTF-16 when it can, otherwise in the console
-    /// code page; the parts we read are ASCII either way.
+    const CP_OEMCP: u32 = 1;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn MultiByteToWideChar(
+            code_page: u32,
+            flags: u32,
+            text: *const u8,
+            text_len: i32,
+            wide: *mut u16,
+            wide_len: i32,
+        ) -> i32;
+    }
+
+    /// `schtasks` writes UTF-16 with a byte-order mark when it can; into a
+    /// pipe it writes the console's (OEM) code page, GBK on a Chinese Windows,
+    /// so a Chinese path only reads right when decoded with that.
     fn decode(bytes: &[u8]) -> String {
         if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
             let (pairs, _) = rest.as_chunks::<2>();
             let units: Vec<u16> = pairs.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
             return String::from_utf16_lossy(&units);
         }
-        String::from_utf8_lossy(bytes).into_owned()
+        if let Ok(text) = std::str::from_utf8(bytes) {
+            return text.to_string();
+        }
+        oem_to_string(bytes).unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned())
+    }
+
+    fn oem_to_string(bytes: &[u8]) -> Option<String> {
+        let len = i32::try_from(bytes.len()).ok()?;
+        // SAFETY: the pointers and lengths describe `bytes` and `wide`, which
+        // outlive both calls; the first call only measures.
+        unsafe {
+            let needed =
+                MultiByteToWideChar(CP_OEMCP, 0, bytes.as_ptr(), len, std::ptr::null_mut(), 0);
+            if needed <= 0 {
+                return None;
+            }
+            let mut wide = vec![0u16; needed as usize];
+            let written =
+                MultiByteToWideChar(CP_OEMCP, 0, bytes.as_ptr(), len, wide.as_mut_ptr(), needed);
+            (written > 0).then(|| String::from_utf16_lossy(&wide[..written as usize]))
+        }
     }
 
     fn failure(output: &Output) -> io::Error {
@@ -293,10 +438,14 @@ mod imp {
     pub fn query() -> io::Result<Option<TaskInfo>> {
         let output = schtasks(&["/Query", "/TN", task_name(), "/XML"])?;
         if !output.status.success() {
-            // The only failure in practice: no task of that name.
+            // Almost always: no task of that name ([`reachable`] tells).
             return Ok(None);
         }
         Ok(parse_task_xml(&decode(&output.stdout)))
+    }
+
+    pub fn reachable() -> bool {
+        schtasks(&["/Query", "/FO", "CSV", "/NH"]).is_ok_and(|output| output.status.success())
     }
 
     pub fn register(program: &Path, data_dir: &Path, schedule: Schedule) -> io::Result<()> {
@@ -326,13 +475,43 @@ mod imp {
 
     pub fn remove() -> io::Result<()> {
         if query()?.is_none() {
-            return Ok(());
+            if reachable() {
+                return Ok(());
+            }
+            return Err(io::Error::other("Windows 的任务计划没有响应"));
         }
         let output = schtasks(&["/Delete", "/TN", task_name(), "/F"])?;
         if output.status.success() || query()?.is_none() {
             Ok(())
         } else {
             Err(failure(&output))
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::decode;
+
+        extern "system" {
+            fn GetOEMCP() -> u32;
+        }
+
+        #[test]
+        fn output_decodes_from_utf16_utf8_and_the_console_code_page() {
+            let mut utf16 = vec![0xFF, 0xFE];
+            utf16.extend("D:\\测试".encode_utf16().flat_map(u16::to_le_bytes));
+            assert_eq!(decode(&utf16), "D:\\测试");
+            assert_eq!(decode("D:\\测试".as_bytes()), "D:\\测试");
+
+            // "D:\测试" in GBK, which is what a Chinese Windows pipes out.
+            let gbk = [68, 58, 92, 178, 226, 202, 212];
+            let text = decode(&gbk);
+            // SAFETY: GetOEMCP takes nothing and only returns a number.
+            if unsafe { GetOEMCP() } == 936 {
+                assert_eq!(text, "D:\\测试");
+            } else {
+                assert!(text.starts_with("D:\\"), "{text}");
+            }
         }
     }
 }
@@ -474,6 +653,137 @@ mod tests {
             Path::new(r"C:\Users\林\DiskDrift\diskdrift-desktop.exe"),
             Path::new(r"C:\Users\林\data"),
         ));
+    }
+
+    /// Our task as `schtasks /Query /XML` really prints it: defaults such as
+    /// `<Enabled>true</Enabled>` left out, elements in its own order.
+    fn as_printed(data_dir: &str, trigger_body: &str) -> String {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <IdleSettings>
+      <StopOnIdleEnd>true</StopOnIdleEnd>
+    </IdleSettings>
+  </Settings>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>2020-01-01T09:00:00</StartBoundary>
+      {trigger_body}
+    </CalendarTrigger>
+  </Triggers>
+  <Actions Context="Author">
+    <Exec>
+      <Command>C:\app\diskdrift-desktop.exe</Command>
+      <Arguments>--scheduled-snapshot --data-dir "{data_dir}"</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+"#
+        )
+    }
+
+    const DAILY: &str =
+        "<ScheduleByDay>\n        <DaysInterval>1</DaysInterval>\n      </ScheduleByDay>";
+    const PROGRAM: &str = r"C:\app\diskdrift-desktop.exe";
+
+    #[test]
+    fn what_schtasks_prints_for_our_task_reads_as_ours() {
+        let info = parse_task_xml(&as_printed(r"C:\data", DAILY)).unwrap();
+        assert!(info.enabled);
+        assert_eq!(
+            info.schedule,
+            Some(Schedule {
+                frequency: Frequency::Daily,
+                time: at(9, 0)
+            })
+        );
+        assert!(info.runs(Path::new(PROGRAM), Path::new(r"C:\data")));
+    }
+
+    #[test]
+    fn a_disabled_or_missing_trigger_means_the_task_will_not_run() {
+        let off = as_printed(r"C:\data", &format!("<Enabled>false</Enabled>\n{DAILY}"));
+        let info = parse_task_xml(&off).unwrap();
+        assert!(!info.enabled, "the only trigger is disabled");
+        assert!(info.schedule.is_some());
+
+        let none = as_printed(r"C:\data", DAILY).replace(
+            &format!(
+                "<CalendarTrigger>\n      <StartBoundary>2020-01-01T09:00:00</StartBoundary>\n      {DAILY}\n    </CalendarTrigger>"
+            ),
+            "",
+        );
+        assert!(!parse_task_xml(&none).unwrap().enabled, "no trigger at all");
+    }
+
+    #[test]
+    fn only_the_schedules_this_app_offers_are_recognised() {
+        let read = |body: &str| parse_task_xml(&as_printed(r"C:\data", body)).unwrap();
+        let weekly = Some(Schedule {
+            frequency: Frequency::Weekly,
+            time: at(9, 0),
+        });
+        // An interval Task Scheduler leaves out is 1.
+        assert_eq!(
+            read("<ScheduleByWeek><DaysOfWeek><Monday /></DaysOfWeek></ScheduleByWeek>").schedule,
+            weekly
+        );
+        for unsupported in [
+            "<ScheduleByWeek><WeeksInterval>2</WeeksInterval><DaysOfWeek><Friday /></DaysOfWeek></ScheduleByWeek>",
+            "<ScheduleByWeek><WeeksInterval>1</WeeksInterval><DaysOfWeek><Friday /></DaysOfWeek></ScheduleByWeek>",
+            "<ScheduleByWeek><DaysOfWeek><Monday /><Friday /></DaysOfWeek></ScheduleByWeek>",
+            "<ScheduleByDay><DaysInterval>2</DaysInterval></ScheduleByDay>",
+            "<Repetition><Interval>PT1H</Interval></Repetition><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>",
+        ] {
+            let info = read(unsupported);
+            assert!(info.schedule.is_none(), "{unsupported}");
+            assert!(info.enabled, "still runs: {unsupported}");
+        }
+
+        // A second trigger added by hand: not a schedule this app can show,
+        // but the task still runs.
+        let two = as_printed(r"C:\data", DAILY).replace(
+            "</Triggers>",
+            "<LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>",
+        );
+        let info = parse_task_xml(&two).unwrap();
+        assert!(info.schedule.is_none());
+        assert!(info.enabled);
+    }
+
+    #[test]
+    fn the_data_directory_must_match_as_a_whole() {
+        let runs_on = |printed: &str, ours: &str| {
+            parse_task_xml(&as_printed(printed, DAILY))
+                .unwrap()
+                .runs(Path::new(PROGRAM), Path::new(ours))
+        };
+        assert!(runs_on(r"C:\data", r"C:\data"));
+        assert!(runs_on(r"c:\DATA", r"C:\data"), "Windows paths ignore case");
+        assert!(!runs_on(r"D:\data-old", r"D:\data"));
+        assert!(!runs_on(r"D:\data\sub", r"D:\data"));
+        assert!(!runs_on(r"D:\data", r"D:\data\sub"));
+        assert!(!runs_on(r"D:\my data", r"D:\mydata"));
+        assert!(!runs_on(r"D:\测试", r"D:\正式"));
+        assert!(runs_on(r"D:\正式", r"D:\正式"));
+        // Characters the console could not print come back as `?`.
+        assert!(runs_on(r"D:\??", r"D:\正式"));
+        assert!(!runs_on(r"D:\??\x", r"D:\正式"));
+
+        let info = parse_task_xml(&as_printed(r"D:\my data", DAILY)).unwrap();
+        assert_eq!(info.data_dir_argument().as_deref(), Some(r"D:\my data"));
+    }
+
+    #[test]
+    fn arguments_split_like_a_command_line() {
+        assert_eq!(
+            argument_words(r#"--scheduled-snapshot  --data-dir "C:\A B\data""#),
+            vec!["--scheduled-snapshot", "--data-dir", r"C:\A B\data"]
+        );
+        assert_eq!(argument_words(r#"--data-dir """#), vec!["--data-dir", ""]);
     }
 
     #[test]

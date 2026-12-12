@@ -26,14 +26,25 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Format check
-        run: cargo fmt --check
+      - name: Format check (CLI and desktop app)
+        run: cargo fmt --all --check
 
       - name: Clippy (all targets, -D warnings)
         run: cargo clippy --all-targets --all-features -- -D warnings
 
       - name: Tests
         run: cargo test
+
+      # The desktop app is a workspace member but not a default one, so the
+      # steps above do not build it. It targets Windows (Tauri needs WebKitGTK
+      # on Linux), so it is checked on the Windows runner only.
+      - name: Desktop app clippy (Windows)
+        if: runner.os == 'Windows'
+        run: cargo clippy -p diskdrift-desktop --all-targets -- -D warnings
+
+      - name: Desktop app tests (Windows)
+        if: runner.os == 'Windows'
+        run: cargo test -p diskdrift-desktop
 
   release-smoke:
     # Minimal end-to-end sanity of the actual release binary.
