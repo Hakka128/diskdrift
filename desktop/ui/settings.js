@@ -145,6 +145,65 @@ function renderAutoCard(now) {
   }
 }
 
+// ── tray ─────────────────────────────────────────────────────────────
+
+const trayCard = {
+  state: null, // last `tray_state` document
+  error: null,
+  busy: false,
+};
+
+async function loadTrayState() {
+  try {
+    trayCard.state = await tauri.core.invoke('tray_state');
+    trayCard.error = null;
+  } catch (err) {
+    trayCard.error = String(err);
+  }
+  renderTrayCard();
+}
+
+/** Apply both switches at once; the backend keeps them consistent. */
+async function changeTray(keepInTray, startInTray) {
+  if (trayCard.busy) return;
+  trayCard.busy = true;
+  renderTrayCard();
+  try {
+    trayCard.state = await tauri.core.invoke('set_tray', { keepInTray, startInTray });
+    trayCard.error = null;
+  } catch (err) {
+    trayCard.error = String(err);
+    try {
+      trayCard.state = await tauri.core.invoke('tray_state');
+    } catch {
+      // Keep the error above.
+    }
+  }
+  trayCard.busy = false;
+  renderTrayCard();
+}
+
+function renderTrayCard() {
+  const known = trayCard.state;
+  const keep = $('st-tray-keep');
+  const start = $('st-tray-start');
+  keep.checked = Boolean(known && known.keep_in_tray);
+  start.checked = Boolean(known && known.start_in_tray);
+  keep.disabled = !known || trayCard.busy;
+  start.disabled = !known || trayCard.busy;
+
+  const problem = $('st-tray-problem');
+  const trouble = trayCard.error || (known && known.problem);
+  problem.hidden = !trouble;
+  problem.textContent = trouble || '';
+
+  const dev = $('st-tray-dev');
+  dev.hidden = !(known && known.development_build && known.start_in_tray);
+  if (known) {
+    dev.textContent = `这是开发版：开机启动项指向 ${known.program}，这个文件被挪动或删掉后就不会启动了。`;
+  }
+}
+
 /** The switch on the first-run "done" card: every day at nine. */
 function renderWelcomeAuto() {
   const known = auto.state;
@@ -196,6 +255,25 @@ function initSettings() {
     if (!/^\d\d:\d\d$/.test($('st-time').value)) return;
     changeAuto('set_auto_snapshot', { enabled: $('st-auto').checked, ...shownSchedule() });
   });
+
+  // Starting into the tray needs the tray: switching "start" on switches
+  // "keep" on, and switching "keep" off switches "start" off.
+  $('st-tray-keep').addEventListener('change', () => {
+    const keep = $('st-tray-keep').checked;
+    changeTray(keep, keep && $('st-tray-start').checked);
+  });
+  $('st-tray-start').addEventListener('change', () => {
+    const start = $('st-tray-start').checked;
+    changeTray(start || $('st-tray-keep').checked, start);
+  });
+
+  // "立即快照" in the tray menu: the same as the button on the overview.
+  tauri.event
+    .listen('tray-snapshot', () => {
+      const current = state.data && state.data.current;
+      if (current) startSnapshot(current.root);
+    })
+    .catch(() => {});
 
   $('welcome-auto').addEventListener('change', () =>
     changeAuto('set_auto_snapshot', {

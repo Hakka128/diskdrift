@@ -293,7 +293,10 @@ async function refresh() {
 function refreshPage(options) {
   if (state.view === 'inspect') loadInspect(options);
   if (state.view === 'snapshots') loadSnapshots(options);
-  if (state.view === 'settings') loadAutoState();
+  if (state.view === 'settings') {
+    loadAutoState();
+    loadTrayState();
+  }
 }
 
 /** Ask the running scan to stop; `take_snapshot` then resolves with null. */

@@ -17,6 +17,7 @@ mod scheduler;
 mod settings;
 mod snap_layout;
 mod snapshots;
+mod tray;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,7 +32,7 @@ use diskdrift::since;
 use diskdrift::snapshot::service::SnapshotService;
 use serde::Serialize;
 use tauri::ipc::Channel;
-use tauri::{Manager, State, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 /// How often a running scan reports its progress to the page.
@@ -300,6 +301,7 @@ fn open_folder(path: String) -> Result<(), String> {
 /// scan (nothing is stored then).
 #[tauri::command]
 async fn take_snapshot(
+    app: AppHandle,
     state: State<'_, AppState>,
     path: String,
     on_progress: Channel<u64>,
@@ -316,7 +318,10 @@ async fn take_snapshot(
     scanning.store(false, Ordering::SeqCst);
 
     match outcome {
-        Ok(Ok(report)) => Ok(Some(report)),
+        Ok(Ok(report)) => {
+            tray::refresh_last_snapshot(&app);
+            Ok(Some(report))
+        }
         Ok(Err(DiskDriftError::Cancelled)) => Ok(None),
         Ok(Err(e)) => Err(messages::describe(&e)),
         Err(e) => Err(format!("快照意外中断：{e}")),
@@ -403,6 +408,109 @@ fn set_maximize_button_area(area: snap_layout::ButtonArea) {
     snap_layout::set_button_area(area);
 }
 
+/// Passed by Windows when it starts the program at log-on: stay in the tray.
+const TRAY_ARGUMENT: &str = "--tray";
+
+/// While "keep in the tray" is on, closing the window hides it instead of
+/// quitting. The first time, say so, or the program would seem to be gone.
+fn keep_in_tray_on_close(window: &WebviewWindow) {
+    let handle = window.clone();
+    window.on_window_event(move |event| {
+        let tauri::WindowEvent::CloseRequested { api, .. } = event else {
+            return;
+        };
+        let Ok(dir) = data_dir() else {
+            return;
+        };
+        let mut settings = settings::load(&dir);
+        if !settings.keep_in_tray {
+            return;
+        }
+        api.prevent_close();
+        if settings.tray_hint_shown {
+            let _ = handle.hide();
+            return;
+        }
+        settings.tray_hint_shown = true;
+        let _ = settings::save(&dir, &settings);
+        let window = handle.clone();
+        handle
+            .dialog()
+            .message("DiskDrift 还在运行，收在任务栏右下角的托盘里。点托盘图标可以再打开，右键可以退出。不想让它留在托盘，可以在“设置”里关掉。")
+            .title("DiskDrift")
+            .parent(&handle)
+            .show(move |_| {
+                let _ = window.hide();
+            });
+    });
+}
+
+/// The tray settings as they really are: "start with Windows" is read from
+/// the system's start-up entry, not from the settings file.
+#[derive(Debug, Clone, Serialize)]
+struct TrayState {
+    keep_in_tray: bool,
+    start_in_tray: bool,
+    /// Something went wrong reading or changing the start-up entry.
+    problem: Option<String>,
+    development_build: bool,
+    program: String,
+}
+
+fn tray_state_now(app: &AppHandle) -> TrayState {
+    use tauri_plugin_autostart::ManagerExt;
+    let settings = data_dir()
+        .map(|dir| settings::load(&dir))
+        .unwrap_or_default();
+    let (start_in_tray, problem) = match app.autolaunch().is_enabled() {
+        Ok(enabled) => (enabled, None),
+        Err(e) => (false, Some(format!("读不了开机启动项：{e}"))),
+    };
+    TrayState {
+        keep_in_tray: settings.keep_in_tray,
+        start_in_tray,
+        problem,
+        development_build: cfg!(debug_assertions),
+        program: std::env::current_exe()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    }
+}
+
+#[tauri::command]
+fn tray_state(app: AppHandle) -> TrayState {
+    tray_state_now(&app)
+}
+
+/// Turn the tray and "start with Windows" on or off. Starting into the tray
+/// needs the tray, so asking for the second turns the first on as well. Not
+/// `async`: the tray icon is created on the main thread.
+#[tauri::command]
+fn set_tray(app: AppHandle, keep_in_tray: bool, start_in_tray: bool) -> Result<TrayState, String> {
+    use tauri_plugin_autostart::ManagerExt;
+    let keep_in_tray = keep_in_tray || start_in_tray;
+
+    let launcher = app.autolaunch();
+    let registered = launcher.is_enabled().unwrap_or(false);
+    if start_in_tray && !registered {
+        launcher
+            .enable()
+            .map_err(|e| format!("登记开机启动没有成功：{e}"))?;
+    } else if !start_in_tray && registered {
+        launcher
+            .disable()
+            .map_err(|e| format!("撤销开机启动没有成功：{e}"))?;
+    }
+    tray::set_visible(&app, keep_in_tray).map_err(|e| format!("托盘图标没有显示出来：{e}"))?;
+
+    let data_dir = data_dir().map_err(|e| messages::describe(&e))?;
+    let mut settings = settings::load(&data_dir);
+    settings.keep_in_tray = keep_in_tray;
+    settings.start_in_tray = start_in_tray;
+    settings::save(&data_dir, &settings).map_err(|e| format!("保存设置没有成功：{e}"))?;
+    Ok(tray_state_now(&app))
+}
+
 /// The headless run Windows Task Scheduler starts: take the scheduled
 /// snapshots, note what happened, and return the exit code. No window, no
 /// webview, nothing left running.
@@ -434,12 +542,36 @@ fn main() {
         std::process::exit(scheduled_run(&arguments));
     }
 
+    let start_in_tray = arguments.iter().any(|argument| argument == TRAY_ARGUMENT);
+
     tauri::Builder::default()
+        // First, so a second copy of the program stops here: it hands over
+        // to the one already running, whose window comes to the front.
+        .plugin(tauri_plugin_single_instance::init(
+            |app, _arguments, _cwd| {
+                tray::show_main_window(app);
+            },
+        ))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![TRAY_ARGUMENT]),
+        ))
         .manage(AppState::default())
-        .setup(|app| {
+        .manage(tray::TrayMenu::default())
+        .setup(move |app| {
+            let settings = data_dir()
+                .map(|dir| settings::load(&dir))
+                .unwrap_or_default();
+            tray::set_visible(app.handle(), settings.keep_in_tray)?;
             if let Some(window) = app.get_webview_window("main") {
                 snap_layout::attach(&window);
+                keep_in_tray_on_close(&window);
+                // The window is created hidden. Started by Windows at log-on
+                // with the tray on, it stays hidden; otherwise show it now.
+                if !(start_in_tray && settings.keep_in_tray) {
+                    window.show()?;
+                }
             }
             Ok(())
         })
@@ -457,6 +589,8 @@ fn main() {
             auto_state,
             set_auto_snapshot,
             set_root_auto,
+            tray_state,
+            set_tray,
             set_maximize_button_area
         ])
         .run(tauri::generate_context!())

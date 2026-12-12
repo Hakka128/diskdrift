@@ -41,9 +41,14 @@ anything that is not local.
   the page's maximize button and answers the system's hit test as a maximize
   button (`src/snap_layout.rs`); it also relays hover and click to the page.
 
-Not built yet: running in the tray, starting with Windows, and an installer.
-The settings page shows the tray controls disabled. The interface is in
-Simplified Chinese.
+- **Tray** (off by default): with "keep in the tray" on, closing the window
+  hides it and a tray icon offers open / snapshot now / last snapshot / quit;
+  "start with Windows" registers a start-up entry that launches the app
+  hidden. The tray is only an entry point: it never takes snapshots on a
+  timer, that is the scheduled task's job alone. Starting the program while
+  it is already running brings the existing window to the front.
+
+Not built yet: an installer. The interface is in Simplified Chinese.
 
 The scheduled task points at the program file that registered it. A
 development build therefore registers a task under its own name
@@ -85,10 +90,12 @@ The desktop crate is a workspace member but not a default one: plain
   the state the settings page shows. `src/lock.rs` — one writer at a time
   across processes (a locked file in the data directory), so a manual
   snapshot and the scheduled run never collide.
+- `src/tray.rs` — the optional tray icon and its menu.
 - `src/main.rs` — the Tauri commands: reading (`overview`, `inspect`,
-  `snapshots`, `auto_state`), writing (`take_snapshot`, `cancel_snapshot`,
-  `clean_up_snapshots`, `compact_database`; one writer at a time), settings
-  (`set_auto_snapshot`, `set_root_auto`), and the window's own needs
+  `snapshots`, `auto_state`, `tray_state`), writing (`take_snapshot`,
+  `cancel_snapshot`, `clean_up_snapshots`, `compact_database`; one writer at a
+  time), settings (`set_auto_snapshot`, `set_root_auto`, `set_tray`), and the
+  window's own needs
   (`pick_folder`, `open_folder`, `first_run_roots`,
   `set_maximize_button_area`). With `--scheduled-snapshot` the program takes
   the scheduled snapshots and exits without opening a window.

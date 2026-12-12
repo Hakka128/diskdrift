@@ -16,6 +16,7 @@
         "minWidth": 760,
         "minHeight": 560,
         "decorations": false,
+        "visible": false,
         "shadow": true,
         "backgroundColor": "#F8F6F0"
       }

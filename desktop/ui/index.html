@@ -393,10 +393,12 @@
 
       <div class="settings-col">
         <section class="panel">
-          <h2 class="serif card-title">后台运行 <span class="pending-tag">还没做</span></h2>
-          <label class="switch-row is-disabled"><input type="checkbox" class="switch" disabled><span><span class="strong">开机时自动启动</span><span class="soft">，只待在托盘里，不弹出窗口</span></span></label>
-          <label class="switch-row is-disabled"><input type="checkbox" class="switch" disabled><span class="strong">关掉窗口后继续在托盘运行</span></label>
-          <p class="note">现在关掉窗口，DiskDrift 就完全退出，不会在后台留下任何程序。</p>
+          <h2 class="serif card-title">托盘</h2>
+          <label class="switch-row"><input type="checkbox" id="st-tray-keep" class="switch"><span class="strong">关掉窗口后留在托盘</span></label>
+          <label class="switch-row"><input type="checkbox" id="st-tray-start" class="switch"><span><span class="strong">开机时启动到托盘</span><span class="soft">，不弹出窗口</span></span></label>
+          <p id="st-tray-problem" class="panel-error" role="alert" hidden></p>
+          <p class="note">托盘只是方便随时打开和手动拍快照。自动快照不依赖它，两项都关着也会按时拍。</p>
+          <p id="st-tray-dev" class="note" hidden></p>
         </section>
 
         <section class="panel">

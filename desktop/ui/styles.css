@@ -622,18 +622,6 @@ button:not(:disabled) { cursor: pointer; }
 .st-root-auto { min-height: 44px; display: flex; align-items: center; gap: 10px; font-size: 13px; cursor: pointer; }
 .st-add { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .panel-line { margin: 0; }
-/* Marks a card whose controls do not work yet. */
-.pending-tag {
-  margin-left: 6px;
-  padding: 1px 9px;
-  border: 1px solid var(--control-line);
-  border-radius: 999px;
-  color: var(--ink-3);
-  font-family: var(--font-body);
-  font-size: 12px;
-  font-weight: 600;
-  vertical-align: 2px;
-}
 .segmented-start { align-self: flex-start; }
 .segmented button:disabled { color: var(--ink-3); }
 .segmented button:disabled:hover { background: transparent; }
