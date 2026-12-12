@@ -166,7 +166,8 @@ snapshots automatically through Windows Task Scheduler and can sit in the
 tray; both are off until you switch them on. Its interface is in Simplified
 Chinese for now.
 
-It is not part of the v0.1.0 release. To try it, build it from source:
+It is not in the v0.1.0 release and will ship with the next one. Until then,
+build it from source:
 
 ```console
 cargo run -p diskdrift-desktop
@@ -247,7 +248,7 @@ runs as a portability/compatibility check.
 - Next: opt-in file-level attribution for small directories; more `--since`
   units; scheduled retention (explicit, user-approved); Windows
   mount-boundary support.
-- In progress: a Windows desktop app (`desktop/`), not part of v0.1.0.
+- Next release: the Windows desktop app in `desktop/`.
 
 ## Contributing
 
