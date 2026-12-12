@@ -3,6 +3,7 @@
 //! knows neither clap nor terminal rendering.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::config;
@@ -79,6 +80,20 @@ impl SnapshotService {
         raw_root: &Path,
         on_progress: &mut dyn FnMut(u64),
     ) -> Result<SnapshotOutcome> {
+        self.run_snapshot_cancellable(raw_root, on_progress, &AtomicBool::new(false))
+    }
+
+    /// Like [`SnapshotService::run_snapshot`], but gives up as soon as
+    /// `cancel` reads `true` (another thread may set it at any time during the
+    /// scan). A cancelled snapshot returns [`DiskDriftError::Cancelled`] and
+    /// stores nothing. Once the scan has finished and saving has begun, the
+    /// flag is no longer consulted: the snapshot is saved whole.
+    pub fn run_snapshot_cancellable(
+        &mut self,
+        raw_root: &Path,
+        on_progress: &mut dyn FnMut(u64),
+        cancel: &AtomicBool,
+    ) -> Result<SnapshotOutcome> {
         let root = Self::resolve_root(raw_root)?;
         self.check_root_not_in_data_dir(&root)?;
 
@@ -96,11 +111,20 @@ impl SnapshotService {
             exclude,
             max_depth: None,
         };
-        let result =
-            scanner::scan(&options, on_progress).map_err(|e| DiskDriftError::RootUnavailable {
-                path: root.clone(),
-                reason: e,
-            })?;
+        let result = match scanner::scan_cancellable(&options, on_progress, cancel) {
+            Ok(result) => result,
+            Err(_) if cancel.load(Ordering::Relaxed) => return Err(DiskDriftError::Cancelled),
+            Err(e) => {
+                return Err(DiskDriftError::RootUnavailable {
+                    path: root.clone(),
+                    reason: e,
+                })
+            }
+        };
+        // Cancelled just as the scan finished: still nothing has been stored.
+        if cancel.load(Ordering::Relaxed) {
+            return Err(DiskDriftError::Cancelled);
+        }
 
         let created_at_ms = chrono::Utc::now().timestamp_millis();
         let snapshot_id = self.store(&result, &root, created_at_ms)?;

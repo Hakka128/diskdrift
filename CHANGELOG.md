@@ -6,7 +6,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-No unreleased changes yet.
+### Added
+
+- A Windows desktop app in `desktop/`, built with Tauri on the same library
+  and database as the CLI: an overview of what grew and shrank, a directory
+  drill-down, the snapshot list with previewed clean-up and compaction, and
+  settings. Its interface is in Simplified Chinese. See `desktop/README.md`.
+- Desktop app: automatic snapshots through Windows Task Scheduler, an optional
+  tray icon and start with Windows (all off until switched on), and a per-user
+  Windows installer built with `cargo tauri build`.
+- Library: `diff::select_pair_for_root` selects the two snapshots to compare
+  for a named root, and a scan can be cancelled while it runs
+  (`scanner::scan_cancellable`, `SnapshotService::run_snapshot_cancellable`,
+  `DiskDriftError::Cancelled`).
+
+### Changed
+
+- The repository is a Cargo workspace now. The CLI is its only default member,
+  so `cargo build` and `cargo test` at the root behave as before, and CLI
+  commands and output are unchanged.
 
 ## [0.1.0] — 2026-12-12
 

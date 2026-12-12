@@ -1,0 +1,618 @@
+//! DiskDrift desktop app — a thin Tauri shell over the `diskdrift` library.
+//!
+//! The commands call the library directly (no CLI subprocess, no output
+//! parsing) and use the same data directory as the CLI, so both read and
+//! write the same database. Nothing here talks to the network.
+
+// No console window behind the app in release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod auto;
+mod choice;
+mod drill;
+mod lock;
+mod messages;
+mod overview;
+mod scheduler;
+mod settings;
+mod snap_layout;
+mod snapshots;
+mod tray;
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use diskdrift::config;
+use diskdrift::error::{DiskDriftError, Result as LibResult};
+use diskdrift::json::JsonSnapshotReportV1;
+use diskdrift::retention::RetentionPolicy;
+use diskdrift::since;
+use diskdrift::snapshot::service::SnapshotService;
+use serde::Serialize;
+use tauri::ipc::Channel;
+use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
+
+/// How often a running scan reports its progress to the page.
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
+
+#[derive(Default)]
+struct AppState {
+    /// One writer at a time: a snapshot, a clean-up or a compaction. They
+    /// would only fight each other for the disk and the database lock.
+    writing: Arc<AtomicBool>,
+    /// A scan is running (so there is something for `cancel_snapshot` to stop).
+    scanning: Arc<AtomicBool>,
+    /// Set by `cancel_snapshot`; the running scan checks it before every entry.
+    cancel: Arc<AtomicBool>,
+}
+
+/// Held for as long as one command writes to the database; released on drop,
+/// whichever way the command ends. It excludes the app's other commands
+/// (the flag) and other DiskDrift processes, such as the scheduled snapshot
+/// run (the lock file).
+struct Writing {
+    flag: Arc<AtomicBool>,
+    _lock: lock::WriterLock,
+}
+
+impl Writing {
+    fn begin(state: &AppState) -> Result<Self, String> {
+        if state.writing.swap(true, Ordering::SeqCst) {
+            return Err("正在拍快照、清理或压缩，等它结束再试。".to_string());
+        }
+        let release = |message: String| {
+            state.writing.store(false, Ordering::SeqCst);
+            message
+        };
+        let data_dir = data_dir().map_err(|e| release(messages::describe(&e)))?;
+        match lock::WriterLock::try_acquire(&data_dir) {
+            Ok(Some(lock)) => Ok(Self {
+                flag: state.writing.clone(),
+                _lock: lock,
+            }),
+            Ok(None) => Err(release(
+                "另一个 DiskDrift 正在写数据库（多半是到点的自动快照），等它结束再试。".to_string(),
+            )),
+            Err(e) => Err(release(format!("数据目录用不了：{e}"))),
+        }
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::SeqCst);
+    }
+}
+
+/// The data directory, as an absolute path: the scheduled task is given this
+/// path and runs with another working directory and environment.
+fn data_dir() -> LibResult<PathBuf> {
+    let dir = config::data_dir(None)?;
+    Ok(std::path::absolute(&dir).unwrap_or(dir))
+}
+
+/// Automatic snapshots as they really are: the settings, the tracked roots
+/// and the scheduled task as the system has it.
+fn auto_state_now() -> Result<auto::AutoState, String> {
+    let data_dir = data_dir().map_err(|e| messages::describe(&e))?;
+    let settings = settings::load(&data_dir);
+    let roots = auto::tracked_roots(&data_dir).map_err(|e| messages::describe(&e))?;
+    let task = scheduler::query().map_err(|e| format!("读不了任务计划：{e}"))?;
+    let program = std::env::current_exe().map_err(|e| format!("找不到程序自己的位置：{e}"))?;
+    Ok(auto::describe(
+        &settings,
+        &roots,
+        task.as_ref(),
+        &program,
+        &data_dir,
+        auto::last_run(&data_dir),
+    ))
+}
+
+/// What the settings page shows about automatic snapshots.
+#[tauri::command(async)]
+fn auto_state() -> Result<auto::AutoState, String> {
+    auto_state_now()
+}
+
+/// Switch automatic snapshots on (create or update the scheduled task) or
+/// off (delete it). The task is the current user's and needs no
+/// administrator rights. The settings are saved only once the system agreed.
+#[tauri::command(async)]
+fn set_auto_snapshot(
+    enabled: bool,
+    frequency: String,
+    time: String,
+) -> Result<auto::AutoState, String> {
+    let frequency = settings::Frequency::parse(&frequency).ok_or("频率只能是每天或每周。")?;
+    let time = settings::TimeOfDay::parse(&time).ok_or("时间要写成 HH:MM。")?;
+    let data_dir = data_dir().map_err(|e| messages::describe(&e))?;
+
+    if enabled {
+        let program = std::env::current_exe().map_err(|e| format!("找不到程序自己的位置：{e}"))?;
+        let schedule = scheduler::Schedule { frequency, time };
+        scheduler::register(&program, &data_dir, schedule)
+            .map_err(|e| format!("创建自动快照任务没有成功：{e}"))?;
+    } else {
+        scheduler::remove().map_err(|e| format!("删除自动快照任务没有成功：{e}"))?;
+    }
+
+    let mut settings = settings::load(&data_dir);
+    settings.auto_snapshot = enabled;
+    settings.frequency = frequency;
+    settings.time = time;
+    settings::save(&data_dir, &settings).map_err(|e| format!("保存设置没有成功：{e}"))?;
+    auto_state_now()
+}
+
+/// Include a tracked root in the automatic snapshots, or leave it out. Its
+/// existing snapshots are untouched either way.
+#[tauri::command(async)]
+fn set_root_auto(root: String, automatic: bool) -> Result<auto::AutoState, String> {
+    let data_dir = data_dir().map_err(|e| messages::describe(&e))?;
+    let mut settings = settings::load(&data_dir);
+    settings.set_root_automatic(&root, automatic);
+    settings::save(&data_dir, &settings).map_err(|e| format!("保存设置没有成功：{e}"))?;
+    auto_state_now()
+}
+
+/// The comparison a page asks for: `since` uses the CLI's `--since` syntax
+/// (`24h`, `7d`, `30d`); `pair` is two snapshot ids picked by hand, which win
+/// over the window while both still exist for the root.
+fn choice_of(since: &str, pair: Option<(i64, i64)>) -> LibResult<choice::Choice> {
+    Ok(choice::Choice {
+        window: since::parse(since)?,
+        pair,
+    })
+}
+
+/// Everything the Overview page shows.
+#[tauri::command(async)]
+fn overview(
+    root: Option<String>,
+    since: String,
+    pair: Option<(i64, i64)>,
+) -> Result<overview::Overview, String> {
+    let build = || -> LibResult<overview::Overview> {
+        let choice = choice_of(&since, pair)?;
+        let data_dir = data_dir()?;
+        overview::build(&data_dir, root.as_deref(), choice)
+    };
+    build().map_err(|e| messages::describe(&e))
+}
+
+/// Everything the drill-down page shows for `path` (the root when `None`).
+/// `None` when there are no snapshots at all.
+#[tauri::command(async)]
+fn inspect(
+    root: Option<String>,
+    path: Option<String>,
+    since: String,
+    pair: Option<(i64, i64)>,
+) -> Result<Option<drill::Drill>, String> {
+    let build = || -> LibResult<Option<drill::Drill>> {
+        let choice = choice_of(&since, pair)?;
+        let data_dir = data_dir()?;
+        drill::build(&data_dir, root.as_deref(), path.as_deref(), choice)
+    };
+    build().map_err(|e| messages::describe(&e))
+}
+
+fn retention_policy(recent_days: u32, daily_days: u32, weekly_days: u32) -> RetentionPolicy {
+    RetentionPolicy {
+        recent_days,
+        daily_days,
+        weekly_days,
+    }
+}
+
+/// Everything the snapshots page shows: the root's snapshots and what the
+/// three-tier retention policy would clean up. `None` without any snapshot.
+#[tauri::command(async)]
+fn snapshots(
+    root: Option<String>,
+    recent_days: u32,
+    daily_days: u32,
+    weekly_days: u32,
+) -> Result<Option<snapshots::SnapshotList>, String> {
+    let build = || -> LibResult<Option<snapshots::SnapshotList>> {
+        let data_dir = data_dir()?;
+        let policy = retention_policy(recent_days, daily_days, weekly_days);
+        snapshots::list(&data_dir, root.as_deref(), policy, now_ms())
+    };
+    build().map_err(|e| messages::describe(&e))
+}
+
+/// Delete the snapshots the policy no longer keeps. `previewed` must be the
+/// ids the page showed as "will be cleaned up": if the plan has changed since,
+/// nothing is deleted and the page is told to look again. Returns how many
+/// snapshots were deleted.
+#[tauri::command(async)]
+fn clean_up_snapshots(
+    state: State<'_, AppState>,
+    recent_days: u32,
+    daily_days: u32,
+    weekly_days: u32,
+    previewed: Vec<i64>,
+) -> Result<i64, String> {
+    let _writing = Writing::begin(&state)?;
+    let run = || -> LibResult<snapshots::CleanUp> {
+        let data_dir = data_dir()?;
+        let policy = retention_policy(recent_days, daily_days, weekly_days);
+        snapshots::clean_up(&data_dir, policy, &previewed, now_ms())
+    };
+    match run() {
+        Ok(snapshots::CleanUp::Removed(count)) => Ok(count),
+        Ok(snapshots::CleanUp::Stale) => {
+            Err("要清理的快照和刚才预览的不一样了，没有删除任何东西。请再看一遍预览。".to_string())
+        }
+        Err(e) => Err(messages::describe(&e)),
+    }
+}
+
+/// Shrink the database file. Can take a while on a large database, so it runs
+/// off the main thread.
+#[tauri::command]
+async fn compact_database(state: State<'_, AppState>) -> Result<snapshots::Compacted, String> {
+    let _writing = Writing::begin(&state)?;
+    let outcome = tauri::async_runtime::spawn_blocking(|| -> LibResult<snapshots::Compacted> {
+        let data_dir = data_dir()?;
+        snapshots::compact(&data_dir)
+    })
+    .await;
+    match outcome {
+        Ok(result) => result.map_err(|e| messages::describe(&e)),
+        Err(e) => Err(format!("压缩意外中断：{e}")),
+    }
+}
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+/// Show a directory in the system file manager. Only existing directories
+/// are opened; the path is passed as one argument, never through a shell.
+#[tauri::command]
+fn open_folder(path: String) -> Result<(), String> {
+    let dir = PathBuf::from(&path);
+    if !dir.is_absolute() || !dir.is_dir() {
+        return Err(format!("这个目录现在不存在：{path}"));
+    }
+    std::process::Command::new(system_opener())
+        .arg(&dir)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("打不开文件管理器：{e}"))
+}
+
+/// The program that hands a directory or a web address to the system.
+fn system_opener() -> &'static str {
+    if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    }
+}
+
+/// The project's page on GitHub, linked from the settings page.
+const PROJECT_PAGE: &str = "https://github.com/Hakka128/diskdrift";
+
+/// Open the project's GitHub page in the default browser. The address is
+/// fixed here, so the page cannot ask for any other one; the app itself
+/// still makes no network request.
+#[tauri::command]
+fn open_project_page() -> Result<(), String> {
+    std::process::Command::new(system_opener())
+        .arg(PROJECT_PAGE)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("打不开浏览器：{e}"))
+}
+
+/// Record a snapshot of `path` on a background thread. `on_progress` receives
+/// the number of entries visited so far; the result is the same document as
+/// `diskdrift snapshot --json`, or `None` when `cancel_snapshot` stopped the
+/// scan (nothing is stored then).
+#[tauri::command]
+async fn take_snapshot(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+    on_progress: Channel<u64>,
+) -> Result<Option<JsonSnapshotReportV1>, String> {
+    let _writing = Writing::begin(&state)?;
+    let scanning = state.scanning.clone();
+    scanning.store(true, Ordering::SeqCst);
+    let cancel = state.cancel.clone();
+    cancel.store(false, Ordering::SeqCst);
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        run_snapshot(Path::new(&path), &on_progress, &cancel)
+    })
+    .await;
+    scanning.store(false, Ordering::SeqCst);
+
+    match outcome {
+        Ok(Ok(report)) => {
+            tray::refresh_last_snapshot(&app);
+            Ok(Some(report))
+        }
+        Ok(Err(DiskDriftError::Cancelled)) => Ok(None),
+        Ok(Err(e)) => Err(messages::describe(&e)),
+        Err(e) => Err(format!("快照意外中断：{e}")),
+    }
+}
+
+/// Ask the running scan to stop. It ends within one entry; `take_snapshot`
+/// then resolves with `None`. Does nothing when no scan is running.
+#[tauri::command]
+fn cancel_snapshot(state: State<'_, AppState>) {
+    if state.scanning.load(Ordering::SeqCst) {
+        state.cancel.store(true, Ordering::SeqCst);
+    }
+}
+
+fn run_snapshot(
+    path: &Path,
+    on_progress: &Channel<u64>,
+    cancel: &AtomicBool,
+) -> LibResult<JsonSnapshotReportV1> {
+    let data_dir = data_dir()?;
+    let mut service = SnapshotService::new(data_dir)?;
+
+    let mut last_report = Instant::now();
+    let mut report = |visited: u64| {
+        // Look at the clock only every few hundred entries.
+        if visited.is_multiple_of(256) && last_report.elapsed() >= PROGRESS_INTERVAL {
+            last_report = Instant::now();
+            // The page may be gone (window closed); the scan still finishes.
+            let _ = on_progress.send(visited);
+        }
+    };
+    let outcome = service.run_snapshot_cancellable(path, &mut report, cancel)?;
+    Ok(JsonSnapshotReportV1::build(&outcome))
+}
+
+/// Let the user pick a folder to track. `None` when the dialog is cancelled.
+#[tauri::command]
+async fn pick_folder(window: WebviewWindow, start_dir: Option<String>) -> Option<String> {
+    let mut dialog = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("选择要追踪的目录");
+    if let Some(dir) = start_dir.filter(|d| Path::new(d).is_dir()) {
+        dialog = dialog.set_directory(dir);
+    }
+    let picked = dialog.blocking_pick_folder()?;
+    let path = picked.into_path().ok()?;
+    Some(path.to_string_lossy().into_owned())
+}
+
+/// The folders the first-run screen offers without opening a dialog.
+#[derive(Debug, Serialize)]
+struct FirstRunRoots {
+    /// The user's home folder.
+    home: Option<String>,
+    /// The system drive root (`C:\`); Windows only.
+    system_drive: Option<String>,
+}
+
+#[tauri::command]
+fn first_run_roots() -> FirstRunRoots {
+    let existing_dir = |path: PathBuf| path.is_dir().then(|| path.to_string_lossy().into_owned());
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .and_then(|home| existing_dir(PathBuf::from(home)));
+    let system_drive = if cfg!(windows) {
+        std::env::var("SystemDrive")
+            .ok()
+            .and_then(|drive| existing_dir(PathBuf::from(format!("{drive}\\"))))
+    } else {
+        None
+    };
+    FirstRunRoots { home, system_drive }
+}
+
+/// The page reports where its maximize button is (CSS pixels, anchored to the
+/// window's top-right corner) so the native hit area that brings back the
+/// Windows 11 snap-layout flyout can sit exactly on it. Not `async`: it must
+/// run on the main thread, which owns the window.
+#[tauri::command]
+fn set_maximize_button_area(area: snap_layout::ButtonArea) {
+    snap_layout::set_button_area(area);
+}
+
+/// Passed by Windows when it starts the program at log-on: stay in the tray.
+const TRAY_ARGUMENT: &str = "--tray";
+
+/// While "keep in the tray" is on, closing the window hides it instead of
+/// quitting. The first time, say so, or the program would seem to be gone.
+fn keep_in_tray_on_close(window: &WebviewWindow) {
+    let handle = window.clone();
+    window.on_window_event(move |event| {
+        let tauri::WindowEvent::CloseRequested { api, .. } = event else {
+            return;
+        };
+        let Ok(dir) = data_dir() else {
+            return;
+        };
+        let mut settings = settings::load(&dir);
+        if !settings.keep_in_tray {
+            return;
+        }
+        api.prevent_close();
+        if settings.tray_hint_shown {
+            let _ = handle.hide();
+            return;
+        }
+        settings.tray_hint_shown = true;
+        let _ = settings::save(&dir, &settings);
+        let window = handle.clone();
+        handle
+            .dialog()
+            .message("DiskDrift 还在运行，收在任务栏右下角的托盘里。点托盘图标可以再打开，右键可以退出。不想让它留在托盘，可以在“设置”里关掉。")
+            .title("DiskDrift")
+            .parent(&handle)
+            .show(move |_| {
+                let _ = window.hide();
+            });
+    });
+}
+
+/// The tray settings as they really are: "start with Windows" is read from
+/// the system's start-up entry, not from the settings file.
+#[derive(Debug, Clone, Serialize)]
+struct TrayState {
+    keep_in_tray: bool,
+    start_in_tray: bool,
+    /// Something went wrong reading or changing the start-up entry.
+    problem: Option<String>,
+    development_build: bool,
+    program: String,
+}
+
+fn tray_state_now(app: &AppHandle) -> TrayState {
+    use tauri_plugin_autostart::ManagerExt;
+    let settings = data_dir()
+        .map(|dir| settings::load(&dir))
+        .unwrap_or_default();
+    let (start_in_tray, problem) = match app.autolaunch().is_enabled() {
+        Ok(enabled) => (enabled, None),
+        Err(e) => (false, Some(format!("读不了开机启动项：{e}"))),
+    };
+    TrayState {
+        keep_in_tray: settings.keep_in_tray,
+        start_in_tray,
+        problem,
+        development_build: cfg!(debug_assertions),
+        program: std::env::current_exe()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    }
+}
+
+#[tauri::command]
+fn tray_state(app: AppHandle) -> TrayState {
+    tray_state_now(&app)
+}
+
+/// Turn the tray and "start with Windows" on or off. Starting into the tray
+/// needs the tray, so asking for the second turns the first on as well. Not
+/// `async`: the tray icon is created on the main thread.
+#[tauri::command]
+fn set_tray(app: AppHandle, keep_in_tray: bool, start_in_tray: bool) -> Result<TrayState, String> {
+    use tauri_plugin_autostart::ManagerExt;
+    let keep_in_tray = keep_in_tray || start_in_tray;
+
+    let launcher = app.autolaunch();
+    let registered = launcher.is_enabled().unwrap_or(false);
+    if start_in_tray && !registered {
+        launcher
+            .enable()
+            .map_err(|e| format!("登记开机启动没有成功：{e}"))?;
+    } else if !start_in_tray && registered {
+        launcher
+            .disable()
+            .map_err(|e| format!("撤销开机启动没有成功：{e}"))?;
+    }
+    tray::set_visible(&app, keep_in_tray).map_err(|e| format!("托盘图标没有显示出来：{e}"))?;
+
+    let data_dir = data_dir().map_err(|e| messages::describe(&e))?;
+    let mut settings = settings::load(&data_dir);
+    settings.keep_in_tray = keep_in_tray;
+    settings.start_in_tray = start_in_tray;
+    settings::save(&data_dir, &settings).map_err(|e| format!("保存设置没有成功：{e}"))?;
+    Ok(tray_state_now(&app))
+}
+
+/// The headless run Windows Task Scheduler starts: take the scheduled
+/// snapshots, note what happened, and return the exit code. No window, no
+/// webview, nothing left running.
+fn scheduled_run(arguments: &[String]) -> i32 {
+    let explicit = arguments
+        .iter()
+        .position(|argument| argument == scheduler::DATA_DIR_ARGUMENT)
+        .and_then(|at| arguments.get(at + 1))
+        .map(PathBuf::from);
+    let data_dir = match explicit {
+        Some(dir) => dir,
+        None => match data_dir() {
+            Ok(dir) => dir,
+            Err(_) => return 2,
+        },
+    };
+    let report = auto::run(&data_dir, now_ms(), auto::LOCK_PATIENCE);
+    // Best effort: the snapshots are what matters, the note is a courtesy.
+    let _ = auto::record(&data_dir, now_ms(), &report);
+    report.exit_code()
+}
+
+fn main() {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments
+        .iter()
+        .any(|argument| argument == scheduler::RUN_ARGUMENT)
+    {
+        std::process::exit(scheduled_run(&arguments));
+    }
+
+    let start_in_tray = arguments.iter().any(|argument| argument == TRAY_ARGUMENT);
+
+    tauri::Builder::default()
+        // First, so a second copy of the program stops here: it hands over
+        // to the one already running, whose window comes to the front.
+        .plugin(tauri_plugin_single_instance::init(
+            |app, _arguments, _cwd| {
+                tray::show_main_window(app);
+            },
+        ))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![TRAY_ARGUMENT]),
+        ))
+        .manage(AppState::default())
+        .manage(tray::TrayMenu::default())
+        .setup(move |app| {
+            let settings = data_dir()
+                .map(|dir| settings::load(&dir))
+                .unwrap_or_default();
+            tray::set_visible(app.handle(), settings.keep_in_tray)?;
+            if let Some(window) = app.get_webview_window("main") {
+                snap_layout::attach(&window);
+                keep_in_tray_on_close(&window);
+                // The window is created hidden. Started by Windows at log-on
+                // with the tray on, it stays hidden; otherwise show it now.
+                if !(start_in_tray && settings.keep_in_tray) {
+                    window.show()?;
+                }
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            overview,
+            inspect,
+            open_folder,
+            open_project_page,
+            snapshots,
+            clean_up_snapshots,
+            compact_database,
+            take_snapshot,
+            cancel_snapshot,
+            pick_folder,
+            first_run_roots,
+            auto_state,
+            set_auto_snapshot,
+            set_root_auto,
+            tray_state,
+            set_tray,
+            set_maximize_button_area
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running DiskDrift");
+}

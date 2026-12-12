@@ -13,6 +13,7 @@
 use std::fs::{self, ReadDir};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use crate::pathutil::is_under;
@@ -30,6 +31,9 @@ pub(crate) struct WalkOptions<'a> {
     pub exclude: Option<&'a Path>,
     /// Maximum directory depth to descend into (`None` = unlimited).
     pub max_depth: Option<usize>,
+    /// Checked before every entry; once it reads `true` the walk stops with
+    /// an [`io::ErrorKind::Interrupted`] error and returns no partial result.
+    pub cancel: Option<&'a AtomicBool>,
 }
 
 /// One active directory being visited. Holds an owned [`ReadDir`] so no
@@ -86,6 +90,10 @@ pub(crate) fn run(
     let mut visited: u64 = 0;
 
     loop {
+        if opts.cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "scan cancelled"));
+        }
+
         let top_next = stack
             .last_mut()
             .expect("root frame is always alive")

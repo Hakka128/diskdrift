@@ -10,6 +10,7 @@ pub mod walker;
 
 use std::io;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 pub use aggregate::DirAgg;
@@ -76,6 +77,24 @@ pub fn scan(opts: &ScanOptions, on_progress: &mut dyn FnMut(u64)) -> io::Result<
         root: &opts.root,
         exclude: opts.exclude.as_deref(),
         max_depth: opts.max_depth,
+        cancel: None,
+    };
+    walker::run(&walk_opts, on_progress)
+}
+
+/// Like [`scan`], but stops as soon as `cancel` reads `true` (it is checked
+/// before every entry, so another thread can set it at any time). A cancelled
+/// scan returns an [`io::ErrorKind::Interrupted`] error and no partial result.
+pub fn scan_cancellable(
+    opts: &ScanOptions,
+    on_progress: &mut dyn FnMut(u64),
+    cancel: &AtomicBool,
+) -> io::Result<ScanResult> {
+    let walk_opts = walker::WalkOptions {
+        root: &opts.root,
+        exclude: opts.exclude.as_deref(),
+        max_depth: opts.max_depth,
+        cancel: Some(cancel),
     };
     walker::run(&walk_opts, on_progress)
 }

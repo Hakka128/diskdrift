@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DiskDrift</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- The window has no system title bar. This strip is the drag area (double-click
+     toggles maximize) and carries the window buttons; it is transparent, so the
+     sidebar and page colours run up to the window's top edge. -->
+<div class="titlebar" data-tauri-drag-region>
+  <div class="window-controls">
+    <button type="button" id="win-min" class="win-btn" tabindex="-1" aria-label="最小化" title="最小化">
+      <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true"><path d="M0 5.5h10"/></svg>
+    </button>
+    <button type="button" id="win-max" class="win-btn" tabindex="-1" aria-label="最大化" title="最大化">
+      <svg class="icon-maximize" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9"/></svg>
+      <svg class="icon-restore" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true"><path d="M2.5 2.5v-2h7v7h-2"/><rect x="0.5" y="2.5" width="7" height="7"/></svg>
+    </button>
+    <button type="button" id="win-close" class="win-btn win-close" tabindex="-1" aria-label="关闭" title="关闭">
+      <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true"><path d="M0.5 0.5l9 9M9.5 0.5l-9 9"/></svg>
+    </button>
+  </div>
+</div>
+
+<p id="boot" class="boot quiet">正在读取…</p>
+
+<!-- ── 首次启动：还没有任何快照 ─────────────────────────────────────── -->
+<div id="welcome" class="welcome" hidden>
+  <header class="welcome-head brand">
+    <svg class="logo" width="24" height="24" viewBox="0 0 48 48" aria-hidden="true"><circle class="logo-dot" cx="29" cy="19" r="14"/><circle class="logo-ring" cx="19" cy="29" r="14"/></svg>
+    <span class="serif">DiskDrift</span>
+  </header>
+  <div class="welcome-scroll">
+    <div class="welcome-col">
+
+      <div class="welcome-intro">
+        <div class="quiet">第一次使用</div>
+        <h1 class="serif page-title">先记下现在的样子</h1>
+        <p class="lead">别的工具告诉你什么占地方，DiskDrift 告诉你什么变大了。要看出变化，得先拍一张快照，把每个目录现在的大小记下来。</p>
+      </div>
+
+      <section id="welcome-pick" class="panel">
+        <div class="panel-head">
+          <div class="quiet">第 1 步，共 2 步</div>
+          <h2 class="serif panel-title">要追踪哪个目录？</h2>
+        </div>
+        <div id="welcome-options" class="options" role="radiogroup" aria-label="要追踪的目录"></div>
+        <p id="welcome-error" class="panel-error" role="alert" hidden></p>
+        <button type="button" id="welcome-start" class="btn btn-primary btn-large">拍第一张快照</button>
+      </section>
+
+      <section id="welcome-scan" class="panel" hidden>
+        <div class="panel-head">
+          <div class="quiet">第 2 步，共 2 步</div>
+          <h2 class="serif panel-title">正在扫描 <span id="welcome-scan-path" class="mono panel-title-path"></span></h2>
+        </div>
+        <div class="progress" role="progressbar" aria-label="正在扫描"></div>
+        <p class="panel-text"><span id="welcome-scan-count" class="num" role="status"></span>扫描期间可以照常使用电脑，也可以把这个窗口放到一边。</p>
+        <button type="button" id="welcome-cancel" class="btn btn-outline btn-start">取消</button>
+      </section>
+
+      <section id="welcome-done" class="panel" hidden>
+        <div class="done-head">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M7 12.5l3.5 3.5L17 9"/></svg>
+          <h2 class="serif panel-title">第一张快照拍好了</h2>
+        </div>
+        <p id="welcome-done-facts" class="num done-facts"></p>
+        <p class="panel-text">有了两张快照才能比较。过一段时间再拍一张，就能看到这期间是哪些目录变大了。</p>
+        <label class="switch-row">
+          <input type="checkbox" id="welcome-auto" class="switch">
+          <span><span class="strong">每天自动拍一张</span><span class="soft">，以后可以在设置里改</span></span>
+        </label>
+        <p id="welcome-auto-note" class="note" role="status" hidden></p>
+        <button type="button" id="welcome-enter" class="btn btn-primary btn-large">进入概览</button>
+      </section>
+
+    </div>
+  </div>
+</div>
+
+<!-- ── 主界面 ───────────────────────────────────────────────────────── -->
+<div id="app" class="app" hidden>
+
+<nav class="sidebar" aria-label="主导航">
+  <div class="brand">
+    <svg class="logo" width="24" height="24" viewBox="0 0 48 48" aria-hidden="true"><circle class="logo-dot" cx="29" cy="19" r="14"/><circle class="logo-ring" cx="19" cy="29" r="14"/></svg>
+    <span class="serif">DiskDrift</span>
+  </div>
+  <div class="nav-list">
+    <button type="button" class="nav-item" data-view="overview" aria-current="page">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 20V10M12 20V4M20 20v-7"/></svg>概览</button>
+    <button type="button" class="nav-item" data-view="inspect">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg>目录下钻</button>
+    <button type="button" class="nav-item" data-view="snapshots">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>快照</button>
+    <button type="button" class="nav-item" data-view="settings">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></svg>设置</button>
+  </div>
+</nav>
+
+<div class="main-col">
+<main class="main">
+
+<div id="banner" class="banner" hidden>
+  <span id="banner-text"></span>
+  <button type="button" id="banner-close" class="banner-close" aria-label="关闭提示">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+  </button>
+</div>
+
+<!-- 概览 -->
+<section id="view-overview" class="view" aria-label="概览">
+
+  <div id="ov-error" class="notice" hidden>
+    <h1 class="serif page-title">读不了数据</h1>
+    <p id="ov-error-text" class="lead"></p>
+    <div><button type="button" id="ov-retry" class="btn btn-primary">再试一次</button></div>
+  </div>
+
+  <div id="ov-content" class="stack" hidden>
+
+    <div class="toolbar">
+      <div class="root-picker">
+        <button type="button" id="root-button" class="root-button" aria-haspopup="menu" aria-expanded="false" aria-controls="root-menu">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg>
+          <span id="root-path" class="mono root-path"></span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <div id="root-menu" class="menu" role="menu" aria-label="追踪的目录" hidden></div>
+      </div>
+      <div id="range" class="segmented" role="group" aria-label="时间范围"></div>
+      <div class="toolbar-right">
+        <span id="scan-status" class="quiet" role="status"></span>
+        <button type="button" id="snapshot-cancel" class="btn btn-outline" hidden>取消</button>
+        <button type="button" id="snapshot-now" class="btn btn-primary">立即快照</button>
+      </div>
+    </div>
+
+    <section class="hero">
+      <div class="hero-text">
+        <div id="hero-caption" class="quiet"></div>
+        <h1 id="hero-title" class="serif hero-title"></h1>
+        <p id="hero-summary" class="hero-summary"></p>
+      </div>
+      <div id="chart-block" class="chart-block">
+        <div id="chart-caption" class="quiet"></div>
+        <div id="chart" class="chart" role="img"></div>
+      </div>
+    </section>
+
+    <div id="tables" class="tables">
+      <section class="card">
+        <div class="card-head">
+          <h2 class="serif card-title">变大的目录</h2>
+          <span id="grew-count" class="num grow"></span>
+        </div>
+        <div class="table-scroll">
+          <table class="t">
+            <thead><tr>
+              <th scope="col" class="col-dir">目录</th>
+              <th scope="col" class="col-size">之前</th>
+              <th scope="col" class="col-size">现在</th>
+              <th scope="col" class="col-delta">变化</th>
+            </tr></thead>
+            <tbody id="grew-rows"></tbody>
+          </table>
+        </div>
+        <button type="button" id="grew-more" class="more" hidden></button>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2 class="serif card-title">变小的目录</h2>
+          <span id="shrank-count" class="num shrink"></span>
+        </div>
+        <div class="table-scroll">
+          <table class="t">
+            <thead><tr>
+              <th scope="col" class="col-dir">目录</th>
+              <th scope="col" class="col-size">之前</th>
+              <th scope="col" class="col-size">现在</th>
+              <th scope="col" class="col-delta">变化</th>
+            </tr></thead>
+            <tbody id="shrank-rows"></tbody>
+          </table>
+        </div>
+        <button type="button" id="shrank-more" class="more" hidden></button>
+      </section>
+    </div>
+
+    <div class="page-foot">
+      <span id="foot-snapshot"></span>
+      <span id="foot-counts"></span>
+      <span id="foot-skipped" class="foot-warning" hidden>
+        <svg class="warning-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l9 16H3zM12 10v4M12 17v.5"/></svg>
+        <span id="foot-skipped-text"></span>
+      </span>
+    </div>
+
+  </div>
+</section>
+
+<!-- 目录下钻 -->
+<section id="view-inspect" class="view" aria-label="目录下钻" hidden>
+
+  <div id="in-notice" class="notice" hidden>
+    <h1 class="serif page-title">目录下钻</h1>
+    <p id="in-notice-text" class="lead"></p>
+  </div>
+
+  <div id="in-content" class="stack" hidden>
+
+    <div class="toolbar">
+      <nav id="in-crumbs" class="crumbs mono" aria-label="当前位置"></nav>
+      <div class="toolbar-right">
+        <div class="menu-anchor">
+          <button type="button" id="in-pair-button" class="root-button" aria-haspopup="menu" aria-expanded="false" aria-controls="in-pair-menu">
+            <span id="in-pair-label" class="num"></span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div id="in-pair-menu" class="menu menu-right" role="menu" aria-label="对比哪两张快照" hidden></div>
+        </div>
+        <button type="button" id="in-open" class="btn btn-outline">在资源管理器中打开</button>
+      </div>
+    </div>
+
+    <section class="hero">
+      <div class="hero-text">
+        <div id="in-caption" class="quiet"></div>
+        <h1 id="in-title" class="serif hero-title"></h1>
+        <p id="in-summary" class="hero-summary"></p>
+      </div>
+      <div class="chart-block">
+        <div id="in-chart-caption" class="quiet"></div>
+        <div id="in-chart" class="size-chart" role="img"></div>
+        <div id="in-chart-foot" class="size-chart-foot num"></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2 class="serif card-title">是哪些子目录在变</h2>
+      </div>
+      <div class="table-scroll">
+        <table class="t t-inspect">
+          <thead><tr>
+            <th scope="col" class="col-name">子目录</th>
+            <th scope="col" class="col-state">状态</th>
+            <th scope="col" class="col-num">之前</th>
+            <th scope="col" class="col-num">现在</th>
+            <th scope="col" class="col-num-wide">变化</th>
+          </tr></thead>
+          <tbody id="in-rows"></tbody>
+          <tfoot id="in-total"></tfoot>
+        </table>
+      </div>
+      <button type="button" id="in-more" class="more" hidden></button>
+    </section>
+
+  </div>
+</section>
+
+<!-- 快照 -->
+<section id="view-snapshots" class="view" aria-label="快照" hidden>
+
+  <div id="sn-notice" class="notice" hidden>
+    <h1 class="serif page-title">快照</h1>
+    <p id="sn-notice-text" class="lead"></p>
+  </div>
+
+  <div id="sn-content" class="stack" hidden>
+
+    <div class="sn-head">
+      <div class="sn-head-text">
+        <div id="sn-root" class="mono quiet selectable"></div>
+        <h1 id="sn-title" class="serif hero-title"></h1>
+        <p id="sn-summary" class="hero-summary"></p>
+      </div>
+      <div class="sn-actions">
+        <span id="sn-scan-status" class="quiet" role="status"></span>
+        <button type="button" id="sn-compare" class="btn btn-outline" disabled></button>
+        <button type="button" id="sn-cancel" class="btn btn-outline" hidden>取消</button>
+        <button type="button" id="sn-snapshot" class="btn btn-primary">立即快照</button>
+      </div>
+    </div>
+
+    <div class="sn-body">
+
+      <section class="card sn-list">
+        <div class="card-head">
+          <h2 class="serif card-title">全部快照</h2>
+        </div>
+        <div class="table-scroll">
+          <table class="t t-snapshots">
+            <thead><tr>
+              <th scope="col" class="col-pick">对比</th>
+              <th scope="col" class="col-id">快照</th>
+              <th scope="col" class="col-when">时间</th>
+              <th scope="col" class="col-size">总大小</th>
+              <th scope="col" class="col-size">较上次</th>
+              <th scope="col" class="col-keep">清理预览</th>
+            </tr></thead>
+            <tbody id="sn-rows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <aside class="card sn-side">
+        <h2 class="serif card-title">保留策略</h2>
+        <label class="field"><span>这么多天以内的快照全部保留</span>
+          <span class="field-row"><input type="number" id="sn-recent" class="input num" min="1" step="1" inputmode="numeric">天</span></label>
+        <label class="field"><span>这么多天以内每天留一个</span>
+          <span class="field-row"><input type="number" id="sn-daily" class="input num" min="2" step="1" inputmode="numeric">天</span></label>
+        <label class="field"><span>这么多天以内每周留一个</span>
+          <span class="field-row"><input type="number" id="sn-weekly" class="input num" min="3" step="1" inputmode="numeric">天</span></label>
+        <p id="sn-cleanup-text" class="panel-text"></p>
+        <div id="sn-cleanup-confirm" class="confirm" role="alertdialog" aria-labelledby="sn-cleanup-confirm-text" hidden>
+          <p id="sn-cleanup-confirm-text" class="confirm-text"></p>
+          <div class="confirm-actions">
+            <button type="button" id="sn-cleanup-yes" class="btn btn-primary">确定清理</button>
+            <button type="button" id="sn-cleanup-no" class="btn btn-outline">取消</button>
+          </div>
+        </div>
+        <button type="button" id="sn-cleanup" class="btn btn-outline btn-start"></button>
+
+        <h2 class="serif card-title sn-db-title">数据库</h2>
+        <div id="sn-db-size" class="serif sn-db-size"></div>
+        <div id="sn-db-path" class="mono sn-db-path selectable"></div>
+        <p class="panel-text">清理快照后文件不会自己变小，压缩一次才会释放空间。</p>
+        <div id="sn-compact-confirm" class="confirm" role="alertdialog" aria-labelledby="sn-compact-confirm-text" hidden>
+          <p id="sn-compact-confirm-text" class="confirm-text"></p>
+          <div class="confirm-actions">
+            <button type="button" id="sn-compact-yes" class="btn btn-primary">开始压缩</button>
+            <button type="button" id="sn-compact-no" class="btn btn-outline">取消</button>
+          </div>
+        </div>
+        <button type="button" id="sn-compact" class="btn btn-outline btn-start">压缩数据库</button>
+      </aside>
+
+    </div>
+  </div>
+</section>
+
+<!-- 设置 -->
+<section id="view-settings" class="view" aria-label="设置" hidden>
+  <div class="stack">
+    <h1 class="serif page-title">设置</h1>
+    <div class="settings-grid">
+
+      <div class="settings-col">
+        <section class="panel">
+          <h2 class="serif card-title">追踪的目录</h2>
+          <div id="st-roots" class="st-roots"></div>
+          <div class="st-add">
+            <button type="button" id="st-add" class="btn btn-outline">添加目录</button>
+            <button type="button" id="st-cancel" class="btn btn-outline" hidden>取消</button>
+            <span id="st-scan-status" class="quiet" role="status"></span>
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2 class="serif card-title">自动快照</h2>
+          <label class="switch-row"><input type="checkbox" id="st-auto" class="switch"><span class="strong">自动拍快照</span></label>
+          <div class="field">
+            <span>多久拍一次</span>
+            <div id="st-frequency" class="segmented segmented-start" role="group" aria-label="多久拍一次">
+              <button type="button" data-frequency="daily">每天</button>
+              <button type="button" data-frequency="weekly">每周</button>
+            </div>
+          </div>
+          <label class="field"><span>几点拍</span>
+            <input type="time" id="st-time" class="input input-time num" value="09:00"></label>
+          <p id="st-auto-problem" class="panel-error" role="alert" hidden></p>
+          <p id="st-auto-status" class="note"></p>
+          <p id="st-auto-dev" class="note" hidden></p>
+        </section>
+      </div>
+
+      <div class="settings-col">
+        <section class="panel">
+          <h2 class="serif card-title">托盘</h2>
+          <label class="switch-row"><input type="checkbox" id="st-tray-keep" class="switch"><span class="strong">关掉窗口后留在托盘</span></label>
+          <label class="switch-row"><input type="checkbox" id="st-tray-start" class="switch"><span><span class="strong">开机时启动到托盘</span><span class="soft">，不弹出窗口</span></span></label>
+          <p id="st-tray-problem" class="panel-error" role="alert" hidden></p>
+          <p id="st-tray-dev" class="note" hidden></p>
+        </section>
+
+        <section class="panel">
+          <h2 class="serif card-title">数据</h2>
+          <div class="field">
+            <span>数据保存在</span>
+            <span id="st-data-dir" class="mono st-path selectable"></span>
+          </div>
+          <button type="button" id="st-open-data" class="btn btn-outline btn-start">打开这个文件夹</button>
+          <p class="panel-line">数据库现在占 <span id="st-db-size" class="num"></span>。<button type="button" id="st-to-snapshots" class="link">去快照页清理和压缩</button></p>
+        </section>
+
+        <section class="panel">
+          <h2 class="serif card-title">关于</h2>
+          <p class="panel-line">开发：<button type="button" id="st-developer" class="link" title="在浏览器里打开 github.com/Hakka128/diskdrift">Hakka</button> 与 Claude（AI）</p>
+        </section>
+      </div>
+
+    </div>
+  </div>
+</section>
+
+</main>
+</div>
+</div>
+<script src="app.js"></script>
+<script src="inspect.js"></script>
+<script src="snapshots.js"></script>
+<script src="settings.js"></script>
+<script src="main.js"></script>
+</body>
+</html>

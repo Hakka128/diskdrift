@@ -1,0 +1,47 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "DiskDrift",
+  "identifier": "io.github.hakka128.diskdrift",
+  "build": {
+    "frontendDist": "./ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "DiskDrift",
+        "width": 1360,
+        "height": 860,
+        "minWidth": 760,
+        "minHeight": 560,
+        "decorations": false,
+        "visible": false,
+        "shadow": true,
+        "backgroundColor": "#F8F6F0"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Hakka",
+    "homepage": "https://github.com/Hakka128/diskdrift",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["SimpChinese"],
+        "installerHooks": "./installer-hooks.nsh"
+      }
+    }
+  }
+}

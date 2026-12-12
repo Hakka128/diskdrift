@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::Path;
 
-use diskdrift::scanner::{scan, DirEntry, ScanOptions, ScanResult};
+use diskdrift::scanner::{scan, scan_cancellable, DirEntry, ScanOptions, ScanResult};
 use tempfile::TempDir;
 
 /// Scan one directory with default options (no exclusions, unlimited depth).
@@ -357,6 +357,70 @@ fn scan_dir_progress(dir: &Path, on_progress: &mut dyn FnMut(u64)) -> ScanResult
         max_depth: None,
     };
     scan(&opts, on_progress).unwrap()
+}
+
+// ─── cancellation ────────────────────────────────────────────────────────
+
+#[test]
+fn cancelled_before_start_visits_nothing() {
+    use std::sync::atomic::AtomicBool;
+
+    let td = small_tree();
+    let opts = ScanOptions {
+        root: td.path().to_path_buf(),
+        exclude: None,
+        max_depth: None,
+    };
+    let cancel = AtomicBool::new(true);
+    let mut calls = 0u64;
+    let err = scan_cancellable(&opts, &mut |_| calls += 1, &cancel).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
+    assert_eq!(calls, 0, "no entry is visited once cancelled");
+}
+
+#[test]
+fn cancelling_mid_scan_stops_before_the_next_entry() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let td = TempDir::new().unwrap();
+    for i in 0..50 {
+        write_file(&td.path().join(format!("f{i}.txt")), b"x");
+    }
+    let opts = ScanOptions {
+        root: td.path().to_path_buf(),
+        exclude: None,
+        max_depth: None,
+    };
+    let cancel = AtomicBool::new(false);
+    let mut last = 0u64;
+    // Set the flag from the progress callback, as another thread would.
+    let mut on_progress = |n: u64| {
+        last = n;
+        if n == 10 {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    };
+    let err = scan_cancellable(&opts, &mut on_progress, &cancel).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
+    assert_eq!(last, 10, "the walk stops before visiting another entry");
+}
+
+#[test]
+fn an_unset_cancel_flag_scans_like_the_plain_scan() {
+    use std::sync::atomic::AtomicBool;
+
+    let td = small_tree();
+    let plain = scan_dir(td.path());
+    let opts = ScanOptions {
+        root: td.path().to_path_buf(),
+        exclude: None,
+        max_depth: None,
+    };
+    let res = scan_cancellable(&opts, &mut |_| {}, &AtomicBool::new(false)).unwrap();
+    assert_eq!(res.summary.total_size, plain.summary.total_size);
+    assert_eq!(res.summary.file_count, plain.summary.file_count);
+    assert_eq!(res.summary.dir_count, plain.summary.dir_count);
+    assert_eq!(res.entries.len(), plain.entries.len());
 }
 
 // ─── races: mutation during scan (robustness, best-effort) ───────────────

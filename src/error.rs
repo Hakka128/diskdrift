@@ -37,6 +37,10 @@ pub enum DiskDriftError {
     )]
     RootInsideDataDir(PathBuf),
 
+    /// A cancellable snapshot was stopped on request; nothing was stored.
+    #[error("snapshot cancelled; nothing was saved")]
+    Cancelled,
+
     #[error("database error: {0}")]
     Database(#[from] rusqlite::Error),
 
