@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+No unreleased changes yet.
+
+## [0.2.1] — 2026-12-12
+
+Fixes from an external code audit of 0.2.0, updated SQLite and serde_json,
+and CI for the desktop app. The database format is unchanged.
+
 ### Fixed
 
 - Clean-up no longer gets stuck after the computer's clock was set back. The
@@ -152,6 +159,7 @@ Initial public release.
 - Local-first: no network, no telemetry, no cloud, no accounts.
 - Excludes its own data directory from scans; never deletes user files.
 
-[Unreleased]: https://github.com/Hakka128/diskdrift/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Hakka128/diskdrift/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/Hakka128/diskdrift/releases/tag/v0.2.1
 [0.2.0]: https://github.com/Hakka128/diskdrift/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Hakka128/diskdrift/releases/tag/v0.1.0

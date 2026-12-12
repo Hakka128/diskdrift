@@ -308,7 +308,10 @@ runs as a portability/compatibility check.
 
 - **v0.1.0**: snapshot · status · diff · inspect · history · top · prune ·
   compact · JSON API v1 · benchmark framework.
-- **v0.2.0 (this release)**: the Windows desktop app and its installer.
+- **v0.2.0**: the Windows desktop app and its installer.
+- **v0.2.1 (this release)**: fixes from an external code audit (clean-up,
+  case-only renames on Windows, the desktop app's automatic snapshots),
+  updated SQLite and serde_json, CI for the desktop app.
 - Next: opt-in file-level attribution for small directories; more `--since`
   units; scheduled retention (explicit, user-approved); Windows
   mount-boundary support.

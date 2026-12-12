@@ -2,7 +2,7 @@
 
 普通磁盘分析工具告诉你现在什么最大；DiskDrift 记录目录大小随时间的变化，告诉你什么变大了。
 
-> v0.2.0 · Windows x86_64
+> v0.2.1 · Windows x86_64
 > [English README](../README.md)
 
 DiskDrift 有两种用法：
@@ -20,14 +20,14 @@ DiskDrift 有两种用法：
 
 ### 安装
 
-1. 打开[发布页](https://github.com/Hakka128/diskdrift/releases/latest)，下载 `DiskDrift_0.2.0_x64-setup.exe`。
+1. 打开[发布页](https://github.com/Hakka128/diskdrift/releases/latest)，下载 `DiskDrift_0.2.1_x64-setup.exe`。
 2. 双击运行。安装包没有代码签名，Windows 可能提示“Windows 已保护你的电脑”：点“更多信息”，再点“仍要运行”。
 3. 按提示装完。它只给当前用户安装，不需要管理员权限。
 
-想确认下载的文件完好，可以在 PowerShell 里算它的 SHA-256，和旁边 `DiskDrift_0.2.0_x64-setup.sha256` 里的值比对：
+想确认下载的文件完好，可以在 PowerShell 里算它的 SHA-256，和旁边 `DiskDrift_0.2.1_x64-setup.sha256` 里的值比对：
 
 ```powershell
-Get-FileHash .\DiskDrift_0.2.0_x64-setup.exe
+Get-FileHash .\DiskDrift_0.2.1_x64-setup.exe
 ```
 
 ### 第一次打开
@@ -105,7 +105,7 @@ cargo run -p diskdrift-desktop
 从 [DiskDrift Releases](https://github.com/Hakka128/diskdrift/releases) 下载 Windows 压缩包：
 
 ```
-diskdrift-v0.2.0-x86_64-pc-windows-msvc.zip
+diskdrift-v0.2.1-x86_64-pc-windows-msvc.zip
 ```
 
 解压到任意目录，在该目录打开 PowerShell（`Shift` + 右键 → "在终端中打开"）：
