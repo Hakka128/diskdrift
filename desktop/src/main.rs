@@ -18,6 +18,7 @@ mod scheduler;
 mod settings;
 mod snap_layout;
 mod snapshots;
+mod space;
 mod tray;
 
 use std::path::{Path, PathBuf};
@@ -183,6 +184,28 @@ fn drives(window_days: u32) -> Result<drives::DrivesPage, String> {
         let data_dir = data_dir()?;
         let volumes = diskdrift::volume::list();
         drives::build(&data_dir, &volumes, window_days.clamp(1, 3650), now_ms())
+    };
+    build().map_err(|e| messages::describe(&e))
+}
+
+/// Everything the space usage page shows for `root` (the most recently
+/// snapshotted one when `None` or not tracked): its parts now, their change
+/// over `window_days` (0: none) and up to `file_limit` largest files.
+/// `None` without any snapshot.
+#[tauri::command(async)]
+fn space(
+    root: Option<String>,
+    window_days: u32,
+    file_limit: usize,
+) -> Result<Option<space::SpacePage>, String> {
+    let build = || -> LibResult<Option<space::SpacePage>> {
+        let data_dir = data_dir()?;
+        space::build(
+            &data_dir,
+            root.as_deref(),
+            window_days.min(3650),
+            file_limit.min(500),
+        )
     };
     build().map_err(|e| messages::describe(&e))
 }
@@ -614,6 +637,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             drives,
+            space,
             overview,
             inspect,
             open_folder,
