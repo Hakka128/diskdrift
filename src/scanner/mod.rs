@@ -1,12 +1,15 @@
 //! Filesystem scanning.
 //!
 //! This module produces **pure data** — it never touches SQLite (see
-//! `DESIGN.md` §1). [`scan`] walks a tree and returns directory-level
-//! aggregates (`ScanResult`) plus a summary and warnings.
+//! `DESIGN.md` §1). [`scan`] reads a tree and returns directory-level
+//! aggregates (`ScanResult`) plus a summary and warnings. It reads the NTFS
+//! volume index when it can (Windows, administrator rights, NTFS) and walks
+//! the directories otherwise; both give the same result.
 
 pub mod aggregate;
 pub mod entry;
 pub mod largest;
+mod ntfs;
 pub mod walker;
 
 use std::io;
@@ -17,6 +20,51 @@ use std::time::Duration;
 pub use aggregate::DirAgg;
 pub use entry::DirEntry;
 pub use largest::{LargeFile, DIR_LARGEST_FILES, DIR_LARGEST_MIN_BYTES, LARGEST_FILES};
+
+/// Environment variable that overrides [`ScanMethodChoice::Auto`]: `walk`
+/// or `index`. Tests set it to `walk` (an elevated test run would otherwise
+/// read the index, which may not show files written a moment ago).
+pub const SCAN_METHOD_ENV: &str = "DISKDRIFT_SCAN_METHOD";
+
+/// How to read the tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScanMethodChoice {
+    /// The volume index when it can be read, a walk otherwise (or as
+    /// [`SCAN_METHOD_ENV`] says).
+    #[default]
+    Auto,
+    /// Always walk the directories.
+    Walk,
+    /// Always read the volume index; fail where it cannot be read.
+    Index,
+}
+
+/// How a tree was actually read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScanMethod {
+    /// Directory by directory.
+    Walk,
+    /// From the NTFS volume index (the MFT).
+    Index,
+}
+
+impl ScanMethod {
+    /// Stable name, as stored and printed: `walk` or `index`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ScanMethod::Walk => "walk",
+            ScanMethod::Index => "index",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<ScanMethod> {
+        match s {
+            "walk" => Some(ScanMethod::Walk),
+            "index" => Some(ScanMethod::Index),
+            _ => None,
+        }
+    }
+}
 
 /// Input to a scan. `root` should be an absolute, stable spelling of the
 /// directory (the snapshot service normalizes it) so that snapshot keys line
@@ -29,6 +77,8 @@ pub struct ScanOptions {
     pub exclude: Option<PathBuf>,
     /// Maximum directory depth to descend into; `None` means unlimited.
     pub max_depth: Option<usize>,
+    /// How to read the tree.
+    pub method: ScanMethodChoice,
 }
 
 /// Top-level totals of a scan (they always equal the root entry's aggregate).
@@ -72,6 +122,8 @@ pub struct ScanResult {
     pub warnings: Vec<ScanWarning>,
     /// Biggest first.
     pub largest_files: Vec<LargeFile>,
+    /// How the tree was read.
+    pub method: ScanMethod,
 }
 
 /// Scan `opts.root`, reporting visiting progress through `on_progress`.
@@ -79,13 +131,7 @@ pub struct ScanResult {
 /// Errors affecting the **root itself** are returned as `Err`; every other
 /// problem is folded into `summary.skipped_count` / `warnings`.
 pub fn scan(opts: &ScanOptions, on_progress: &mut dyn FnMut(u64)) -> io::Result<ScanResult> {
-    let walk_opts = walker::WalkOptions {
-        root: &opts.root,
-        exclude: opts.exclude.as_deref(),
-        max_depth: opts.max_depth,
-        cancel: None,
-    };
-    walker::run(&walk_opts, on_progress)
+    run(opts, on_progress, None)
 }
 
 /// Like [`scan`], but stops as soon as `cancel` reads `true` (it is checked
@@ -96,11 +142,49 @@ pub fn scan_cancellable(
     on_progress: &mut dyn FnMut(u64),
     cancel: &AtomicBool,
 ) -> io::Result<ScanResult> {
-    let walk_opts = walker::WalkOptions {
+    run(opts, on_progress, Some(cancel))
+}
+
+/// `Auto` as [`SCAN_METHOD_ENV`] narrows it.
+fn resolve(choice: ScanMethodChoice) -> ScanMethodChoice {
+    if choice != ScanMethodChoice::Auto {
+        return choice;
+    }
+    match std::env::var(SCAN_METHOD_ENV).as_deref() {
+        Ok("walk") => ScanMethodChoice::Walk,
+        Ok("index") => ScanMethodChoice::Index,
+        _ => ScanMethodChoice::Auto,
+    }
+}
+
+fn run(
+    opts: &ScanOptions,
+    on_progress: &mut dyn FnMut(u64),
+    cancel: Option<&AtomicBool>,
+) -> io::Result<ScanResult> {
+    let walk = |on_progress: &mut dyn FnMut(u64)| {
+        let walk_opts = walker::WalkOptions {
+            root: &opts.root,
+            exclude: opts.exclude.as_deref(),
+            max_depth: opts.max_depth,
+            cancel,
+        };
+        walker::run(&walk_opts, on_progress)
+    };
+    let index_opts = ntfs::IndexOptions {
         root: &opts.root,
         exclude: opts.exclude.as_deref(),
         max_depth: opts.max_depth,
-        cancel: Some(cancel),
+        cancel,
     };
-    walker::run(&walk_opts, on_progress)
+    match resolve(opts.method) {
+        ScanMethodChoice::Walk => walk(on_progress),
+        ScanMethodChoice::Index => ntfs::scan(&index_opts, on_progress),
+        ScanMethodChoice::Auto => match ntfs::scan(&index_opts, on_progress) {
+            Ok(result) => Ok(result),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => Err(e),
+            // Not NTFS, no administrator rights, or anything unexpected.
+            Err(_) => walk(on_progress),
+        },
+    }
 }

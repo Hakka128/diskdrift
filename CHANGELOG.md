@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Scans read the NTFS volume index (the MFT) when they can: on Windows,
+  with administrator rights, on an NTFS drive. On a 480 GB system drive
+  with two million files this takes about 4 seconds instead of about 40,
+  with the same result. Otherwise, or if reading the index fails for any
+  reason, the scan walks the directories as before. The environment
+  variable `DISKDRIFT_SCAN_METHOD` set to `walk` or `index` forces one.
+
 ### Changed
 
 - Snapshots record more of the largest files: besides the 200 largest of

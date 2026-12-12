@@ -13,6 +13,7 @@ fn scan_dir(dir: &Path) -> ScanResult {
         root: dir.to_path_buf(),
         exclude: None,
         max_depth: None,
+        method: diskdrift::scanner::ScanMethodChoice::Walk,
     };
     scan(&opts, &mut |_| {}).expect("scan should succeed")
 }
@@ -202,6 +203,7 @@ fn exclusion_subtree_contributes_nothing() {
         root: td.path().to_path_buf(),
         exclude: Some(td.path().join("excluded")),
         max_depth: None,
+        method: diskdrift::scanner::ScanMethodChoice::Walk,
     };
     let res = scan(&opts, &mut |_| {}).unwrap();
 
@@ -324,6 +326,7 @@ fn scanning_a_file_root_errors_friendly() {
         root: f,
         exclude: None,
         max_depth: None,
+        method: diskdrift::scanner::ScanMethodChoice::Walk,
     };
     let err = scan(&opts, &mut |_| {}).unwrap_err();
     assert!(err.to_string().contains("not a directory"));
@@ -337,6 +340,7 @@ fn scanning_a_missing_root_errors() {
         root: missing,
         exclude: None,
         max_depth: None,
+        method: diskdrift::scanner::ScanMethodChoice::Walk,
     };
     assert!(scan(&opts, &mut |_| {}).is_err());
 }
@@ -355,6 +359,7 @@ fn scan_dir_progress(dir: &Path, on_progress: &mut dyn FnMut(u64)) -> ScanResult
         root: dir.to_path_buf(),
         exclude: None,
         max_depth: None,
+        method: diskdrift::scanner::ScanMethodChoice::Walk,
     };
     scan(&opts, on_progress).unwrap()
 }
@@ -370,6 +375,7 @@ fn cancelled_before_start_visits_nothing() {
         root: td.path().to_path_buf(),
         exclude: None,
         max_depth: None,
+        method: diskdrift::scanner::ScanMethodChoice::Walk,
     };
     let cancel = AtomicBool::new(true);
     let mut calls = 0u64;
@@ -390,6 +396,7 @@ fn cancelling_mid_scan_stops_before_the_next_entry() {
         root: td.path().to_path_buf(),
         exclude: None,
         max_depth: None,
+        method: diskdrift::scanner::ScanMethodChoice::Walk,
     };
     let cancel = AtomicBool::new(false);
     let mut last = 0u64;
@@ -415,6 +422,7 @@ fn an_unset_cancel_flag_scans_like_the_plain_scan() {
         root: td.path().to_path_buf(),
         exclude: None,
         max_depth: None,
+        method: diskdrift::scanner::ScanMethodChoice::Walk,
     };
     let res = scan_cancellable(&opts, &mut |_| {}, &AtomicBool::new(false)).unwrap();
     assert_eq!(res.summary.total_size, plain.summary.total_size);
@@ -477,6 +485,7 @@ fn files_deleted_during_scan_never_fail_the_scan() {
         root: dir.clone(),
         exclude: None,
         max_depth: None,
+        method: diskdrift::scanner::ScanMethodChoice::Walk,
     };
     let res =
         scan(&opts, &mut trip_when(512, std::sync::Arc::clone(&flag))).expect("scan never fails");
@@ -524,6 +533,7 @@ fn directory_deleted_during_scan_never_fails_the_scan() {
         root: td.path().to_path_buf(),
         exclude: None,
         max_depth: None,
+        method: diskdrift::scanner::ScanMethodChoice::Walk,
     };
     let res = scan(&opts, &mut trip_when(16, flag)).expect("scan never fails");
     deleter.join().unwrap();
@@ -557,6 +567,7 @@ fn file_growing_during_scan_is_sampled_without_failure() {
         root: td.path().to_path_buf(),
         exclude: None,
         max_depth: None,
+        method: diskdrift::scanner::ScanMethodChoice::Walk,
     };
     let res = scan(&opts, &mut trip_when(1, flag)).expect("scan never fails");
     grower.join().unwrap();

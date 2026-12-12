@@ -23,7 +23,7 @@ use super::entry::DirEntry;
 use super::largest::{
     merge_largest, LargeFile, TopFiles, DIR_LARGEST_FILES, DIR_LARGEST_MIN_BYTES, LARGEST_FILES,
 };
-use super::{ScanResult, ScanSummary, ScanWarning, WarningKind};
+use super::{ScanMethod, ScanResult, ScanSummary, ScanWarning, WarningKind};
 
 /// Configuration for one walk. The root must already be absolute & canonical
 /// (or at least a stable absolute spelling); the caller is responsible for
@@ -265,6 +265,7 @@ pub(crate) fn run(
         summary,
         warnings,
         largest_files: merge_largest(largest.into_sorted(), dir_files),
+        method: ScanMethod::Walk,
     })
 }
 

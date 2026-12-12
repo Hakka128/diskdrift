@@ -32,8 +32,13 @@ jobs:
       - name: Clippy (all targets, -D warnings)
         run: cargo clippy --all-targets --all-features -- -D warnings
 
+      # GitHub's Windows runners are administrators, so a scan would read the
+      # NTFS volume index, which may not show files a test wrote a moment ago.
+      # The tests walk; tests/index_scan.rs compares both methods on purpose.
       - name: Tests
         run: cargo test
+        env:
+          DISKDRIFT_SCAN_METHOD: walk
 
       # The desktop app is a workspace member but not a default one, so the
       # steps above do not build it. It targets Windows (Tauri needs WebKitGTK
@@ -45,6 +50,8 @@ jobs:
       - name: Desktop app tests (Windows)
         if: runner.os == 'Windows'
         run: cargo test -p diskdrift-desktop
+        env:
+          DISKDRIFT_SCAN_METHOD: walk
 
   release-smoke:
     # Minimal end-to-end sanity of the actual release binary.
