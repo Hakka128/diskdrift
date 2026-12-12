@@ -14,6 +14,10 @@ DiskDrift 有两种用法：
 
 ## 桌面应用
 
+概览页的样子（示例数据）：
+
+![DiskDrift 桌面应用的概览页：C:\Users\you 过去 7 天里变大和变小的目录，以及每次快照的变化柱状图](images/desktop-overview.png)
+
 ### 安装
 
 1. 打开[发布页](https://github.com/Hakka128/diskdrift/releases/latest)，下载 `DiskDrift_0.2.0_x64-setup.exe`。

@@ -15,9 +15,65 @@ Disk analyzers tell you what's big.
 
 ---
 
+## Download
+
+For Windows, from the [latest release](https://github.com/Hakka128/diskdrift/releases/latest):
+
+| | File | |
+|---|---|---|
+| **Desktop app** | `DiskDrift_<version>_x64-setup.exe` | Installs for the current user, no administrator rights. Interface in Simplified Chinese. |
+| **Command-line tool** | `diskdrift-v<version>-x86_64-pc-windows-msvc.zip` | A single `diskdrift.exe` to run from a terminal. |
+
+Both use the same local database, so snapshots taken with one show up in the
+other. The installer is not code-signed: if Windows SmartScreen warns, choose
+"More info", then "Run anyway". Details: [Desktop app](#desktop-app),
+[Installation](#installation).
+
+The desktop app's overview, here with sample data:
+
+![DiskDrift desktop app: what grew and shrank in C:\Users\you over the last 7 days, with a bar per snapshot and tables of the directories that grew and shrank](docs/images/desktop-overview.png)
+
+## Why DiskDrift?
+
+`du` shows what's *big right now*. It has no memory, so it cannot tell you
+that 17 GB quietly appeared in `~/.docker` over two weeks. DiskDrift records
+**directory-level sizes over time** (in a local SQLite file; each path is
+stored once, and a repeat snapshot costs about 17 bytes per directory) and answers the questions people actually ask:
+
+- `diskdrift diff` — "between two moments, which top-level directories changed?"
+- `diskdrift inspect <dir>` — "inside *that* block, which child grew?"
+- `diskdrift history` — "how has this directory trended over time?"
+- `diskdrift top` — "who grew the most recently?"
+
+The desktop app answers the same questions on its overview and drill-down
+pages.
+
+## Quick Start
+
+With the command-line tool (the desktop app walks you through the same steps
+the first time it starts):
+
+```console
+$ diskdrift init
+$ diskdrift snapshot ~        # record a baseline
+# … later …
+$ diskdrift snapshot ~        # record another
+$ diskdrift diff --since 7d   # what changed in the last ~7 days
+```
+
+Keep the history tidy (removes DiskDrift's own snapshots only — never your
+files):
+
+```console
+$ diskdrift prune             # dry-run preview, deletes nothing
+$ diskdrift prune --apply     # apply the retention policy
+$ diskdrift compact           # explicitly shrink the SQLite file (VACUUM)
+```
+
 ## Demo
 
-Real output from `examples/demo.rs` (deterministic fixture, real binary):
+Real output from `examples/demo.rs` (deterministic fixture, real binary; the
+fixture dates its first snapshot three days back so the timestamps differ):
 
 ```console
 $ diskdrift snapshot ~/demo-root
@@ -25,7 +81,7 @@ $ diskdrift snapshot ~/demo-root
 7 directories
 3.7 KB
 
-Snapshot #1 saved in 0.0s
+Snapshot #1 saved in 0.001s
 
 # … a few days later …
 
@@ -34,11 +90,11 @@ $ diskdrift snapshot ~/demo-root
 5 directories
 7.8 KB
 
-Snapshot #2 saved in 0.0s
+Snapshot #2 saved in 0.000s
 
 $ diskdrift diff
 Disk Growth
-2026-09-09 06:17:06 → 2026-09-09 06:17:06
+2026-12-09 08:29:21 → 2026-12-12 08:29:21
 root: /home/you/demo-root
 
 Total
@@ -59,8 +115,8 @@ $ diskdrift inspect ~/demo-root/docker
 /home/you/demo-root/docker
 root: /home/you/demo-root
 
-2026-09-09 06:17:06  1.5 KB  (snapshot 1)
-2026-09-09 06:17:06  4.4 KB  (snapshot 2)
+2026-12-09 08:29:21  1.5 KB  (snapshot 1)
+2026-12-12 08:29:21  4.4 KB  (snapshot 2)
 
 Total growth
 +2.9 KB
@@ -72,48 +128,10 @@ Contributors
 
 $ diskdrift top
 Top Disk Growth
-Sep 09 → Sep 09
+Dec 09 → Dec 12
+
        +2.9 KB  docker
        +1.5 KB  downloads
-```
-
-## Why DiskDrift?
-
-`du` shows what's *big right now*. It has no memory, so it cannot tell you
-that 17 GB quietly appeared in `~/.docker` over two weeks. DiskDrift records
-**directory-level sizes over time** (in a local SQLite file; each path is
-stored once, and a repeat snapshot costs about 17 bytes per directory) and answers the questions people actually ask:
-
-- `diskdrift diff` — "between two moments, which top-level directories changed?"
-- `diskdrift inspect <dir>` — "inside *that* block, which child grew?"
-- `diskdrift history` — "how has this directory trended over time?"
-- `diskdrift top` — "who grew the most recently?"
-
-## Quick Start
-
-DiskDrift comes in two forms that share one database:
-
-- **Desktop app** (Windows, interface in Simplified Chinese): download
-  `DiskDrift_<version>_x64-setup.exe` from the
-  [Releases](https://github.com/Hakka128/diskdrift/releases) page and run it.
-  It walks you through the first snapshot. See [Desktop app](#desktop-app).
-- **Command-line tool**, shown below and in the rest of this README.
-
-```console
-$ diskdrift init
-$ diskdrift snapshot ~        # record a baseline
-# … later …
-$ diskdrift snapshot ~        # record another
-$ diskdrift diff --since 7d   # what changed in the last ~7 days
-```
-
-Keep the history tidy (removes DiskDrift's own snapshots only — never your
-files):
-
-```console
-$ diskdrift prune             # dry-run preview, deletes nothing
-$ diskdrift prune --apply     # apply the retention policy
-$ diskdrift compact           # explicitly shrink the SQLite file (VACUUM)
 ```
 
 ## Commands
