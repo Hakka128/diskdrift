@@ -21,8 +21,10 @@ anything that is not local.
 - **Own title bar**: the window has no system title bar. The page draws the
   minimize / maximize / close buttons and a drag strip, so its colours run to
   the window's top edge. The window keeps the standard resizable styles, so
-  edge resizing and Win + arrow snapping are left to Windows; the Windows 11
-  snap-layout flyout does not appear when hovering the maximize button.
+  edge resizing and Win + arrow snapping are left to Windows. For the
+  Windows 11 snap-layout flyout, an invisible native child window sits over
+  the page's maximize button and answers the system's hit test as a maximize
+  button (`src/snap_layout.rs`); it also relays hover and click to the page.
 
 Directory drill-down, the snapshot list and settings (automatic snapshots,
 start with Windows, tray) are placeholders for now. The interface is in
@@ -56,9 +58,14 @@ The desktop crate is a workspace member but not a default one: plain
 
 - `src/overview.rs` — builds the Overview document from the library's read API.
 - `src/main.rs` — the Tauri commands (`overview`, `take_snapshot`,
-  `cancel_snapshot`, `pick_folder`, `first_run_roots`).
-- `capabilities/default.json` — the only window permissions the page has:
-  drag, toggle maximize, minimize, close.
+  `cancel_snapshot`, `pick_folder`, `first_run_roots`,
+  `set_maximize_button_area`).
+- `src/snap_layout.rs` — the native hit area over the maximize button
+  (Windows only; a no-op elsewhere). Its few Win32 declarations are written
+  out by hand, so it adds no dependency.
+- `capabilities/default.json` — the only permissions the page has: drag,
+  toggle maximize, minimize, close, and listening for the maximize button's
+  hover state.
 - `ui/` — the page. No framework and no build step. Every colour is a CSS
   variable at the top of `ui/styles.css`.
 - `icons/` — generated from `icon.svg` with `cargo tauri icon`; the 16-32 px

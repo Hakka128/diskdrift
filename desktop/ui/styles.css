@@ -101,8 +101,10 @@ button:not(:disabled) { cursor: pointer; }
   color: var(--ink);
 }
 .win-btn:not(:disabled) { cursor: default; }
-.win-btn:hover { background: var(--ink-wash); }
-.win-btn:active { background: var(--ink-wash-strong); }
+/* `.is-hover` / `.is-pressed` are set from the native side for the maximize
+   button on Windows, where a native hit area over it takes the mouse. */
+.win-btn:hover, .win-btn.is-hover { background: var(--ink-wash); }
+.win-btn:active, .win-btn.is-pressed { background: var(--ink-wash-strong); }
 .win-close:hover { background: var(--close-hover); color: var(--on-close); }
 .win-close:active { background: var(--close-active); color: var(--on-close); }
 .win-btn .icon-restore { display: none; }

@@ -9,6 +9,7 @@
 
 mod messages;
 mod overview;
+mod snap_layout;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,7 +23,7 @@ use diskdrift::since;
 use diskdrift::snapshot::service::SnapshotService;
 use serde::Serialize;
 use tauri::ipc::Channel;
-use tauri::{State, WebviewWindow};
+use tauri::{Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 /// How often a running scan reports its progress to the page.
@@ -149,16 +150,32 @@ fn first_run_roots() -> FirstRunRoots {
     FirstRunRoots { home, system_drive }
 }
 
+/// The page reports where its maximize button is (CSS pixels, anchored to the
+/// window's top-right corner) so the native hit area that brings back the
+/// Windows 11 snap-layout flyout can sit exactly on it. Not `async`: it must
+/// run on the main thread, which owns the window.
+#[tauri::command]
+fn set_maximize_button_area(area: snap_layout::ButtonArea) {
+    snap_layout::set_button_area(area);
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
+        .setup(|app| {
+            if let Some(window) = app.get_webview_window("main") {
+                snap_layout::attach(&window);
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             overview,
             take_snapshot,
             cancel_snapshot,
             pick_folder,
-            first_run_roots
+            first_run_roots,
+            set_maximize_button_area
         ])
         .run(tauri::generate_context!())
         .expect("error while running DiskDrift");

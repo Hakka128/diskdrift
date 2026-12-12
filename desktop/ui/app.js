@@ -815,12 +815,37 @@ function initWindowControls() {
     $('win-max').setAttribute('aria-label', label);
     $('win-max').title = label;
   };
+  // Windows 11 snap layouts: a native hit area sits over the maximize button
+  // (see src/snap_layout.rs). Tell it where the button is; it takes the mouse
+  // there, so it also tells us when to draw the button hovered or pressed.
+  const maximize = $('win-max');
+  const reportButton = () => {
+    const box = maximize.getBoundingClientRect();
+    const area = {
+      right: document.documentElement.clientWidth - box.right,
+      top: box.top,
+      width: box.width,
+      height: box.height,
+    };
+    tauri.core.invoke('set_maximize_button_area', { area }).catch(() => {});
+  };
+  tauri.event
+    .listen('maximize-button', (event) => {
+      maximize.classList.toggle('is-hover', event.payload === 'hover');
+      maximize.classList.toggle('is-pressed', event.payload === 'pressed');
+    })
+    .catch(() => {});
+
   let pending = null;
   window.addEventListener('resize', () => {
     window.clearTimeout(pending);
-    pending = window.setTimeout(sync, 60);
+    pending = window.setTimeout(() => {
+      sync();
+      reportButton();
+    }, 60);
   });
   sync();
+  reportButton();
 }
 
 function init() {
