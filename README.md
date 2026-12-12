@@ -252,6 +252,12 @@ the Windows installer, and how the code is laid out.
   (`diskdrift.db` in the data directory).
 - `prune` only deletes **DiskDrift's own historical snapshots**; it never
   deletes or modifies your files.
+- Nothing of yours is ever deleted on its own, and nothing permanently: the
+  desktop app moves a file or directory to the **Recycle Bin**, where it can
+  be restored, only when you choose 移到回收站 on the space page and confirm.
+  It refuses tracked directories themselves, whole drives, system and
+  program folders, users' own folders and DiskDrift's data, and a file that
+  changed since you looked at it.
 - No background service, no file watcher, no auto-deletion, no auto-upload.
 - The desktop app keeps to the same rules. Its two optional extras are off by
   default: a Windows scheduled task that takes snapshots and exits, and a tray

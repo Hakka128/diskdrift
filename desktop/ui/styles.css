@@ -767,6 +767,51 @@ button:not(:disabled) { cursor: pointer; }
 .fast-hint-text { flex: 1; min-width: 0; }
 .fast-hint .banner-close { margin-left: 0; }
 
+/* The space page: where in the tree, and its right-click menus. */
+.trail-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; margin-top: -8px; }
+.trail { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 14px; min-width: 0; }
+.trail-step { min-height: 32px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; overflow-wrap: anywhere; text-align: left; }
+.trail-step:hover { color: var(--grow-text); }
+.trail-here { font-weight: 700; overflow-wrap: anywhere; }
+.trail-sep { color: var(--ink-3); }
+.ctx-menu { position: fixed; top: 0; left: 0; z-index: 40; min-width: 240px; max-width: 320px; }
+.ctx-head { padding: 6px 10px 4px; font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
+.ctx-sep { height: 1px; margin: 4px 6px; background: var(--line-soft); }
+.menu-item.is-danger { color: var(--grow-text); font-weight: 600; }
+.menu-item:disabled { color: var(--ink-3); cursor: default; font-weight: 400; }
+.menu-item:disabled:hover { background: transparent; }
+.tile.is-recycled { opacity: 0.4; }
+.t tr.is-recycled th, .t tr.is-recycled td { color: var(--ink-3); }
+.recycled-name { text-decoration: line-through; }
+.pill { margin-left: 8px; padding: 1px 9px; border-radius: 999px; background: var(--sidebar); color: var(--ink-2); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.cell-actions { display: inline-flex; gap: 6px; }
+.visually-hidden { position: fixed; top: 0; left: -10000px; width: 1px; height: 1px; opacity: 0; }
+
+/* Asking before going on (moving to the Recycle Bin). */
+.modal {
+  width: min(540px, calc(100vw - 48px));
+  box-sizing: border-box;
+  padding: 26px 28px 24px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 24px 60px rgba(24, 23, 22, 0.28);
+}
+.modal[open] { display: flex; flex-direction: column; gap: 18px; }
+.modal::backdrop { background: rgba(24, 23, 22, 0.38); }
+.modal-head { display: flex; align-items: center; gap: 14px; }
+.modal-icon { flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 999px; background: var(--sidebar); }
+.modal-icon-danger { background: var(--added-bg); color: var(--grow-text); }
+.modal-title { margin: 0; font-size: 24px; line-height: 1.25; font-weight: 600; overflow-wrap: anywhere; }
+.modal-warning { margin: 0; padding: 12px 14px; display: flex; gap: 10px; align-items: flex-start; border-radius: 10px; background: var(--added-bg); color: var(--added-ink); }
+.modal-warning svg { flex: none; margin-top: 3px; }
+.modal-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.facts-small { font-size: 14px; gap: 8px 18px; }
+.recycle-where { font-size: 13px; overflow-wrap: anywhere; }
+.btn-danger { border: 0; background: var(--grow-text); color: #FFFFFF; }
+.btn-danger:hover:not(:disabled) { background: #96432A; }
+
 /* The opening animation. */
 .splash {
   position: fixed;

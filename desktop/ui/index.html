@@ -335,6 +335,11 @@
       </div>
     </div>
 
+    <div class="trail-row">
+      <nav id="sp-trail" class="trail mono" aria-label="当前位置"></nav>
+      <button type="button" id="sp-inspect" class="link">在目录下钻中查看</button>
+    </div>
+
     <section class="space-head">
       <div id="sp-caption" class="quiet"></div>
       <h1 id="sp-title" class="serif hero-title"></h1>
@@ -355,7 +360,7 @@
             <th scope="col" class="col-where">所在目录</th>
             <th scope="col" class="col-fsize">大小</th>
             <th scope="col" class="col-when">修改时间</th>
-            <th scope="col" class="col-open">打开</th>
+            <th scope="col" class="col-open">操作</th>
           </tr></thead>
           <tbody id="sp-files"></tbody>
         </table>
@@ -582,6 +587,27 @@
 </main>
 </div>
 </div>
+<!-- Right-click menus (the space page's tiles and files). -->
+<div id="ctx-menu" class="menu ctx-menu" role="menu" hidden></div>
+
+<dialog id="recycle-dialog" class="modal" aria-labelledby="recycle-title">
+  <div class="modal-head">
+    <span class="modal-icon modal-icon-danger" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></span>
+    <h2 id="recycle-title" class="serif modal-title"></h2>
+  </div>
+  <dl class="facts facts-small">
+    <dt>大小</dt><dd id="recycle-size" class="num strong"></dd>
+    <dt>位置</dt><dd id="recycle-where" class="mono recycle-where"></dd>
+    <dt id="recycle-when-label">修改时间</dt><dd id="recycle-when"></dd>
+  </dl>
+  <p id="recycle-warning" class="modal-warning" role="note" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l9 16H3zM12 10v4M12 17v.5"/></svg><span id="recycle-warning-text"></span></p>
+  <p id="recycle-note" class="panel-text"></p>
+  <p id="recycle-error" class="panel-error" role="alert" hidden></p>
+  <div class="modal-actions">
+    <button type="button" id="recycle-cancel" class="btn btn-outline">取消</button>
+    <button type="button" id="recycle-confirm" class="btn btn-danger">移到回收站</button>
+  </div>
+</dialog>
 <script src="app.js"></script>
 <script src="drives.js"></script>
 <script src="space.js"></script>

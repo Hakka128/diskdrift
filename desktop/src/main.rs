@@ -15,6 +15,7 @@ mod fastscan;
 mod lock;
 mod messages;
 mod overview;
+mod recycle;
 mod scheduler;
 mod settings;
 mod snap_layout;
@@ -196,6 +197,7 @@ fn drives(window_days: u32) -> Result<drives::DrivesPage, String> {
 #[tauri::command(async)]
 fn space(
     root: Option<String>,
+    dir: Option<String>,
     window_days: u32,
     file_limit: usize,
 ) -> Result<Option<space::SpacePage>, String> {
@@ -204,6 +206,7 @@ fn space(
         space::build(
             &data_dir,
             root.as_deref(),
+            dir.as_deref(),
             window_days.min(3650),
             file_limit.min(500),
         )
@@ -328,6 +331,73 @@ fn open_folder(path: String) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("打不开文件管理器：{e}"))
+}
+
+/// The tracked roots, from the snapshots.
+fn tracked_roots(data_dir: &Path) -> LibResult<Vec<String>> {
+    let Some(storage) = diskdrift::storage::Storage::open_if_exists(data_dir)? else {
+        return Ok(Vec::new());
+    };
+    let mut roots: Vec<String> = storage
+        .list_snapshots()?
+        .into_iter()
+        .map(|s| s.root_path)
+        .collect();
+    roots.sort();
+    roots.dedup();
+    Ok(roots)
+}
+
+/// What the confirmation shows before moving `path` to the Recycle Bin.
+#[tauri::command(async)]
+fn recycle_preview(path: String) -> Result<recycle::Preview, String> {
+    let dir = data_dir().map_err(|e| messages::describe(&e))?;
+    let roots = tracked_roots(&dir).map_err(|e| messages::describe(&e))?;
+    Ok(recycle::preview(
+        Path::new(&path),
+        &roots,
+        &recycle::Protected::here(&dir),
+    ))
+}
+
+/// Move `path` to the Recycle Bin, after checking it is what the user saw.
+/// True when it went; false when the user said no to Windows' own question.
+#[tauri::command(async)]
+fn move_to_recycle_bin(
+    window: WebviewWindow,
+    path: String,
+    size_bytes: Option<u64>,
+    modified_ms: Option<i64>,
+) -> Result<bool, String> {
+    let dir = data_dir().map_err(|e| messages::describe(&e))?;
+    let roots = tracked_roots(&dir).map_err(|e| messages::describe(&e))?;
+    #[cfg(windows)]
+    let handle = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let handle = {
+        let _ = &window;
+        0
+    };
+    let seen = recycle::Seen {
+        size_bytes,
+        modified_ms,
+    };
+    match recycle::move_to_recycle_bin(
+        Path::new(&path),
+        &roots,
+        &recycle::Protected::here(&dir),
+        seen,
+        handle,
+    )? {
+        recycle::Outcome::Moved => Ok(true),
+        recycle::Outcome::Kept => Ok(false),
+    }
+}
+
+/// Show a file or directory selected in File Explorer.
+#[tauri::command]
+fn show_in_explorer(path: String) -> Result<(), String> {
+    recycle::show_in_explorer(Path::new(&path))
 }
 
 /// The program that hands a directory or a web address to the system.
@@ -763,6 +833,9 @@ fn main() {
             overview,
             inspect,
             open_folder,
+            show_in_explorer,
+            recycle_preview,
+            move_to_recycle_bin,
             open_project_page,
             snapshots,
             clean_up_snapshots,
