@@ -112,6 +112,7 @@ impl SnapshotService {
             root: root.clone(),
             exclude,
             max_depth: None,
+            method: scanner::ScanMethodChoice::Auto,
         };
         let result = match scanner::scan_cancellable(&options, on_progress, cancel) {
             Ok(result) => result,

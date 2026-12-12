@@ -84,6 +84,7 @@ fn a_scan_keeps_only_the_largest_files() {
             root: root.clone(),
             exclude: None,
             max_depth: None,
+            method: diskdrift::scanner::ScanMethodChoice::Walk,
         },
         &mut |_| {},
     )

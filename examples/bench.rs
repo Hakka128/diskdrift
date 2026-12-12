@@ -114,6 +114,7 @@ fn main() {
         root: target.clone(),
         exclude: None,
         max_depth: None,
+        method: diskdrift::scanner::ScanMethodChoice::Walk,
     };
     let t1 = Instant::now();
     let result = scanner::scan(&opts, &mut |_| {}).expect("scan");

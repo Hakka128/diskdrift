@@ -171,6 +171,7 @@ fn entries_match_the_scan_exactly() {
         root: std::fs::canonicalize(&root).unwrap(),
         exclude: None,
         max_depth: None,
+        method: diskdrift::scanner::ScanMethodChoice::Walk,
     };
     let res = scan(&opts, &mut |_| {}).unwrap();
 
