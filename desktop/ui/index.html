@@ -8,6 +8,13 @@
 </head>
 <body>
 
+<!-- The opening animation, on every start that shows the window. It sits
+     under the title bar, so the window buttons work while it plays; a click
+     or a key skips it. -->
+<div id="splash" class="splash" aria-hidden="true">
+  <video id="splash-video" src="splash.mp4" muted playsinline preload="auto"></video>
+</div>
+
 <!-- The window has no system title bar. This strip is the drag area (double-click
      toggles maximize) and carries the window buttons; it is transparent, so the
      sidebar and page colours run up to the window's top edge. -->
@@ -37,45 +44,71 @@
   <div class="welcome-scroll">
     <div class="welcome-col">
 
-      <div class="welcome-intro">
-        <div class="quiet">第一次使用</div>
-        <h1 class="serif page-title">先记下现在的样子</h1>
-        <p class="lead">别的工具告诉你什么占地方，DiskDrift 告诉你什么变大了。要看出变化，得先拍一张快照，把每个目录现在的大小记下来。</p>
-      </div>
-
-      <section id="welcome-pick" class="panel">
-        <div class="panel-head">
-          <div class="quiet">第 1 步，共 2 步</div>
-          <h2 class="serif panel-title">要追踪哪个目录？</h2>
+      <section id="welcome-hello" class="onboard">
+        <svg class="logo onboard-logo" width="64" height="64" viewBox="0 0 48 48" aria-hidden="true"><circle class="logo-dot" cx="29" cy="19" r="14"/><circle class="logo-ring" cx="19" cy="29" r="14"/></svg>
+        <div class="onboard-head">
+          <h1 class="serif page-title">先记下现在的样子</h1>
+          <p class="lead">别的工具告诉你什么占地方，DiskDrift 告诉你什么变大了。</p>
         </div>
+        <div class="onboard-actions">
+          <button type="button" id="welcome-begin" class="btn btn-primary btn-large">开始</button>
+        </div>
+      </section>
+
+      <section id="welcome-fast" class="onboard" hidden>
+        <div class="onboard-steps" data-step="fast"></div>
+        <span class="onboard-icon" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3L5 13.5h6L10 21l8-10.5h-6z"/></svg></span>
+        <h1 class="serif onboard-title">开启快速扫描</h1>
+        <dl class="facts">
+          <dt>速度</dt><dd>直接读磁盘索引，整个 C 盘几秒扫完</dd>
+          <dt>权限</dt><dd>需要管理员权限，Windows 只问这一次</dd>
+          <dt>只读</dt><dd>只读索引，不改动任何文件</dd>
+        </dl>
+        <p id="welcome-fast-error" class="panel-error" role="alert" hidden></p>
+        <div class="onboard-actions">
+          <button type="button" id="welcome-fast-back" class="link onboard-back">上一步</button>
+          <span class="onboard-gap"></span>
+          <button type="button" id="welcome-fast-skip" class="btn btn-outline btn-large">跳过</button>
+          <button type="button" id="welcome-fast-on" class="btn btn-primary btn-large">开启快速扫描</button>
+        </div>
+      </section>
+
+      <section id="welcome-pick" class="onboard" hidden>
+        <div class="onboard-steps" data-step="pick"></div>
+        <h1 class="serif onboard-title">要追踪哪个目录？</h1>
         <div id="welcome-options" class="options" role="radiogroup" aria-label="要追踪的目录"></div>
         <p id="welcome-error" class="panel-error" role="alert" hidden></p>
-        <button type="button" id="welcome-start" class="btn btn-primary btn-large">拍第一张快照</button>
+        <div class="onboard-actions">
+          <button type="button" id="welcome-pick-back" class="link onboard-back">上一步</button>
+          <span class="onboard-gap"></span>
+          <button type="button" id="welcome-start" class="btn btn-primary btn-large">拍第一张快照</button>
+        </div>
       </section>
 
-      <section id="welcome-scan" class="panel" hidden>
-        <div class="panel-head">
-          <div class="quiet">第 2 步，共 2 步</div>
-          <h2 class="serif panel-title">正在扫描 <span id="welcome-scan-path" class="mono panel-title-path"></span></h2>
-        </div>
+      <section id="welcome-scan" class="onboard" hidden>
+        <div class="onboard-steps" data-step="pick"></div>
+        <h1 class="serif onboard-title">正在拍第一张快照</h1>
+        <div id="welcome-scan-path" class="mono onboard-path"></div>
         <div class="progress" role="progressbar" aria-label="正在扫描"></div>
-        <p class="panel-text"><span id="welcome-scan-count" class="num" role="status"></span>扫描期间可以照常使用电脑，也可以把这个窗口放到一边。</p>
-        <button type="button" id="welcome-cancel" class="btn btn-outline btn-start">取消</button>
+        <p class="panel-text"><span id="welcome-scan-count" class="num" role="status"></span></p>
+        <div class="onboard-actions">
+          <button type="button" id="welcome-cancel" class="btn btn-outline btn-large">取消</button>
+        </div>
       </section>
 
-      <section id="welcome-done" class="panel" hidden>
-        <div class="done-head">
-          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M7 12.5l3.5 3.5L17 9"/></svg>
-          <h2 class="serif panel-title">第一张快照拍好了</h2>
-        </div>
-        <p id="welcome-done-facts" class="num done-facts"></p>
-        <p class="panel-text">有了两张快照才能比较。过一段时间再拍一张，就能看到这期间是哪些目录变大了。</p>
-        <label class="switch-row">
+      <section id="welcome-done" class="onboard" hidden>
+        <div class="onboard-steps" data-step="done"></div>
+        <p class="done-strip"><span class="done-check" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span><span id="welcome-done-facts" class="num"></span></p>
+        <h1 class="serif onboard-title">每天自动拍一张？</h1>
+        <label class="switch-row onboard-switch">
           <input type="checkbox" id="welcome-auto" class="switch">
-          <span><span class="strong">每天自动拍一张</span><span class="soft">，以后可以在设置里改</span></span>
+          <span><span class="strong">每天自动拍一张</span><span class="soft">，09:00</span></span>
         </label>
         <p id="welcome-auto-note" class="note" role="status" hidden></p>
-        <button type="button" id="welcome-enter" class="btn btn-primary btn-large">进入概览</button>
+        <div class="onboard-actions">
+          <span class="onboard-gap"></span>
+          <button type="button" id="welcome-enter" class="btn btn-primary btn-large">进入概览</button>
+        </div>
       </section>
 
     </div>
@@ -107,6 +140,16 @@
 </nav>
 
 <div class="main-col">
+<!-- Fast scans not set up: a floating bar at the bottom, on each start. -->
+<div id="fast-hint" class="fast-hint" role="status" hidden>
+  <span class="fast-hint-icon" aria-hidden="true"><span class="fast-hint-bolt"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3L5 13.5h6L10 21l8-10.5h-6z"/></svg></span><span class="fast-hint-check"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span></span>
+  <span id="fast-hint-text" class="fast-hint-text"></span>
+  <button type="button" id="fast-hint-action" class="btn btn-primary btn-small">开启</button>
+  <button type="button" id="fast-hint-close" class="banner-close" aria-label="关闭提示">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+  </button>
+</div>
+
 <main class="main">
 
 <div id="banner" class="banner" hidden>
@@ -539,21 +582,6 @@
 </main>
 </div>
 </div>
-<dialog id="fast-offer" class="modal" aria-labelledby="fast-offer-title">
-  <div class="modal-head">
-    <span class="modal-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3L5 13.5h6L10 21l8-10.5h-6z"/></svg></span>
-    <h2 id="fast-offer-title" class="serif modal-title">开启快速扫描？</h2>
-  </div>
-  <dl class="modal-facts">
-    <dt>速度</dt><dd>直接读磁盘索引，整个 C 盘几秒扫完</dd>
-    <dt>权限</dt><dd>需要管理员权限，Windows 只问这一次</dd>
-    <dt>只读</dt><dd>只读索引，不改动任何文件</dd>
-  </dl>
-  <div class="modal-actions">
-    <button type="button" id="fast-offer-later" class="btn btn-outline">以后再说</button>
-    <button type="button" id="fast-offer-enable" class="btn btn-primary">开启快速扫描</button>
-  </div>
-</dialog>
 <script src="app.js"></script>
 <script src="drives.js"></script>
 <script src="space.js"></script>

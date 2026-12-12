@@ -573,6 +573,28 @@ fn set_tray(app: AppHandle, keep_in_tray: bool, start_in_tray: bool) -> Result<T
     Ok(tray_state_now(&app))
 }
 
+/// How the program was started: whether the window is to be seen.
+struct Launch {
+    /// Not started hidden into the tray.
+    show: bool,
+    /// The page has shown the window once already.
+    shown: AtomicBool,
+}
+
+/// The page is ready: show the window, the first time, unless the program
+/// started hidden into the tray. True when the page should play the opening
+/// animation: on the start-up that shows the window, not on a reload nor
+/// when the window comes out of the tray later.
+#[tauri::command]
+fn window_ready(window: WebviewWindow, launch: State<'_, Launch>) -> bool {
+    if !launch.show || launch.shown.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    let _ = window.show();
+    let _ = window.set_focus();
+    true
+}
+
 #[tauri::command]
 fn fast_scan_state() -> Result<fastscan::FastScanState, String> {
     let dir = data_dir().map_err(|e| messages::describe(&e))?;
@@ -710,13 +732,27 @@ fn main() {
                 .map(|dir| settings::load(&dir))
                 .unwrap_or_default();
             tray::set_visible(app.handle(), settings.keep_in_tray)?;
+            let show = !(start_in_tray && settings.keep_in_tray);
+            app.manage(Launch {
+                show,
+                shown: AtomicBool::new(false),
+            });
             if let Some(window) = app.get_webview_window("main") {
                 snap_layout::attach(&window);
                 keep_in_tray_on_close(&window);
                 // The window is created hidden. Started by Windows at log-on
-                // with the tray on, it stays hidden; otherwise show it now.
-                if !(start_in_tray && settings.keep_in_tray) {
-                    window.show()?;
+                // with the tray on, it stays hidden. Otherwise the page shows
+                // it (`window_ready`) once the opening animation's first
+                // frame is there, so it never flashes the empty background;
+                // should the page not get that far, it shows anyway.
+                if show {
+                    let window = window.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_secs(3));
+                        if !window.is_visible().unwrap_or(true) {
+                            let _ = window.show();
+                        }
+                    });
                 }
             }
             Ok(())
@@ -740,6 +776,7 @@ fn main() {
             set_root_auto,
             tray_state,
             set_tray,
+            window_ready,
             fast_scan_state,
             set_fast_scan,
             set_up_fast_scan,

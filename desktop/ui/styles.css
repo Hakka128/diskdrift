@@ -656,8 +656,43 @@ button:not(:disabled) { cursor: pointer; }
   display: flex;
   justify-content: center;
 }
-.welcome-col { width: 100%; max-width: 640px; height: max-content; display: flex; flex-direction: column; gap: 28px; }
-.welcome-intro { display: flex; flex-direction: column; gap: 8px; }
+.welcome-col { width: 100%; max-width: 560px; height: max-content; margin: auto 0; display: flex; flex-direction: column; gap: 28px; }
+
+/* First run: one page per step. */
+.onboard { display: flex; flex-direction: column; gap: 26px; }
+.onboard-logo { width: 64px; height: 64px; }
+.onboard-head { display: flex; flex-direction: column; gap: 10px; }
+.onboard-title { margin: 0; font-size: clamp(32px, 3.6vw, 40px); line-height: 1.2; font-weight: 600; }
+.onboard-icon {
+  width: 56px;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--sidebar);
+}
+.onboard-steps { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--ink-3); }
+.onboard-seg { display: flex; gap: 6px; }
+.onboard-seg i { display: block; width: 44px; height: 4px; border-radius: 2px; background: var(--line); }
+.onboard-seg i.is-on { background: var(--ink); }
+.onboard-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-top: 6px; }
+.onboard-gap { flex: 1; }
+.onboard-back { min-height: 44px; }
+.onboard-path { font-size: 14px; color: var(--ink-2); overflow-wrap: anywhere; }
+.onboard-switch { padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+.done-strip { margin: 0; display: flex; align-items: center; gap: 10px; color: var(--ink-2); }
+.done-check {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--sidebar);
+  color: var(--ink);
+}
 
 .panel {
   padding: 24px;
@@ -682,40 +717,68 @@ button:not(:disabled) { cursor: pointer; }
 }
 .note { margin: 0; font-size: 13px; color: var(--ink-2); }
 
-/* A question the app asks before going on (the fast-scan offer). */
-.modal {
-  width: min(540px, calc(100vw - 48px));
-  box-sizing: border-box;
-  padding: 26px 28px 24px;
-  border: 0;
-  border-radius: 14px;
-  background: var(--card);
-  color: var(--ink);
-  box-shadow: 0 24px 60px rgba(24, 23, 22, 0.28);
+/* Label and value pairs (the fast-scan page of the first run). */
+.facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 12px 20px;
+  font-size: 15px;
 }
-.modal[open] { display: flex; flex-direction: column; gap: 18px; }
-.modal::backdrop { background: rgba(24, 23, 22, 0.38); }
-.modal-head { display: flex; align-items: center; gap: 14px; }
-.modal-icon {
+.facts dt { color: var(--ink-3); }
+.facts dd { margin: 0; }
+
+.btn-small { min-height: 36px; padding: 0 14px; border-radius: 8px; font-size: 13.5px; }
+
+/* Fast scans not set up: a bar floating at the bottom of the page. */
+.fast-hint {
+  position: fixed;
+  bottom: 24px;
+  left: calc(220px + 36px);
+  right: 36px;
+  z-index: 20;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 8px 8px 8px 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--ink-2);
+  box-shadow: 0 12px 32px rgba(24, 23, 22, 0.16);
+}
+.fast-hint[data-state="refused"] { border-color: var(--grow-bar); color: var(--ink); }
+.fast-hint-icon {
   flex: none;
-  width: 44px;
-  height: 44px;
+  width: 30px;
+  height: 30px;
   display: flex;
   align-items: center;
   justify-content: center;
   border-radius: 999px;
   background: var(--sidebar);
+  color: var(--ink);
 }
-.modal-title { margin: 0; font-size: 24px; line-height: 1.25; font-weight: 600; }
-.modal-facts {
-  margin: 0;
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: 10px 18px;
+.fast-hint-icon > span { display: flex; }
+.fast-hint .fast-hint-check, .fast-hint[data-state="on"] .fast-hint-bolt { display: none; }
+.fast-hint[data-state="on"] .fast-hint-check { display: flex; }
+.fast-hint-text { flex: 1; min-width: 0; }
+.fast-hint .banner-close { margin-left: 0; }
+
+/* The opening animation. */
+.splash {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #D6734F;
+  cursor: pointer;
 }
-.modal-facts dt { color: var(--ink-3); }
-.modal-facts dd { margin: 0; }
-.modal-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.splash video { width: 100%; height: 100%; object-fit: contain; }
 
 .options { display: flex; flex-direction: column; gap: 10px; }
 .option {
@@ -754,9 +817,6 @@ button:not(:disabled) { cursor: pointer; }
   .progress::after { left: 0; width: 100%; opacity: 0.6; animation: none; }
 }
 
-.done-head { display: flex; align-items: center; gap: 12px; }
-.done-head svg { flex: none; }
-.done-facts { margin: 0; font-size: 15px; }
 
 /* ── 磁盘 ── */
 .hero-top { align-items: flex-start; }

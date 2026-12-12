@@ -15,7 +15,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   reason, the scan walks the directories as before. The environment
   variable `DISKDRIFT_SCAN_METHOD` set to `walk` or `index` forces one.
 - Desktop app: fast scans. The app runs without administrator rights, so
-  the first snapshot offers to set them up: Windows asks once, then a small
+  it offers to set them up (a page of the first run, then a floating bar at
+  the bottom on each start until they are): Windows asks once, then a small
   helper is copied to `Program Files\DiskDrift Fast Scan` and a task with
   no trigger is registered to run it with administrator rights. The helper
   only reads the requested drives' index into files there; the app builds
@@ -24,8 +25,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   switches fast scans off. Uninstalling asks Windows once more, to remove
   the helper and the task.
 - Desktop app: the first snapshot read another way than the ones before it
-  (fast scan or not) says so on the overview instead of being compared
-  with them.
+  (fast scan or not) is shown as it is on the overview instead of being
+  compared with them.
+- Desktop app: an opening animation (2.5 s; a click or a key skips it) each
+  time the window opens at start-up, and a first run of one page per step:
+  hello, fast scans, the directory to track and its first snapshot, and
+  whether to take one every day.
 
 ### Changed
 

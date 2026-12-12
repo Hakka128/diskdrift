@@ -224,11 +224,15 @@ async function loadFastScan() {
   renderFastScan();
 }
 
-/** Ask Windows for the rights and set the helper up. True when it worked. */
-async function setUpFastScan() {
+/**
+ * Ask Windows for the rights and set the helper up. True when it worked.
+ * `onChange` is told when it starts and ends, for the page that asked.
+ */
+async function setUpFastScan(onChange) {
   if (fastScan.busy) return false;
   fastScan.busy = true;
   renderFastScan();
+  if (onChange) onChange();
   let worked = false;
   try {
     fastScan.state = await tauri.core.invoke('set_up_fast_scan');
@@ -239,15 +243,21 @@ async function setUpFastScan() {
   }
   fastScan.busy = false;
   await loadFastScan();
+  if (onChange) onChange();
   return worked;
 }
 
-/**
- * Before a snapshot: the first time, offer fast scans. Resolves once the user
- * has chosen (and Windows has asked, if they said yes); the snapshot then
- * goes on either way.
- */
-async function offerFastScan() {
+// The floating bar at the bottom of the app, checked once per start while
+// fast scans are on but not set up. × hides it until the next start;
+// switching fast scans off in the settings stops it.
+const fastHint = {
+  state: 'hidden', // 'hidden' | 'off' | 'wait' | 'refused' | 'on'
+  dismissed: false,
+  timer: 0,
+};
+
+async function checkFastHint() {
+  if (fastHint.dismissed || state.welcome !== null) return;
   let known;
   try {
     known = await tauri.core.invoke('fast_scan_state');
@@ -255,35 +265,45 @@ async function offerFastScan() {
     return;
   }
   fastScan.state = known;
-  if (!known.supported || !known.enabled || known.setup !== 'missing' || known.declined) return;
-  if ((await askFastScan()) === 'later') {
-    try {
-      await tauri.core.invoke('decline_fast_scan');
-    } catch {
-      // Asked again next time: no harm done.
-    }
-    return;
-  }
-  await setUpFastScan();
+  if (!known.supported || !known.enabled || known.setup !== 'missing') return;
+  fastHint.state = 'off';
+  renderFastHint();
 }
 
-/** Show the offer; resolves with 'enable' or 'later' (Esc means later). */
-function askFastScan() {
-  const dialog = $('fast-offer');
-  return new Promise((resolve) => {
-    const answer = (choice) => {
-      dialog.close();
-      resolve(choice);
-    };
-    $('fast-offer-enable').onclick = () => answer('enable');
-    $('fast-offer-later').onclick = () => answer('later');
-    dialog.oncancel = (event) => {
-      event.preventDefault();
-      answer('later');
-    };
-    dialog.showModal();
-    $('fast-offer-enable').focus();
-  });
+function renderFastHint() {
+  const bar = $('fast-hint');
+  const step = fastHint.state;
+  bar.hidden = step === 'hidden' || state.welcome !== null;
+  bar.dataset.state = step;
+  bar.setAttribute('role', step === 'refused' ? 'alert' : 'status');
+  $('fast-hint-text').textContent =
+    {
+      off: '快速扫描还没开启：整个 C 盘几秒就能扫完，现在逐个目录要几十秒。',
+      wait: '等待 Windows 确认…',
+      refused: fastScan.problem || '没有获得授权，仍逐个目录扫描。',
+      on: '快速扫描已开启，下次快照就会用上。',
+    }[step] || '';
+  const action = $('fast-hint-action');
+  action.hidden = step === 'on';
+  action.disabled = step === 'wait';
+  action.textContent = step === 'refused' ? '再试一次' : '开启';
+  action.className = `btn ${step === 'refused' ? 'btn-outline' : 'btn-primary'} btn-small`;
+  $('fast-hint-close').hidden = step === 'wait';
+}
+
+async function enableFromHint() {
+  window.clearTimeout(fastHint.timer);
+  fastHint.state = 'wait';
+  renderFastHint();
+  const worked = await setUpFastScan();
+  fastHint.state = worked ? 'on' : 'refused';
+  renderFastHint();
+  if (worked) {
+    fastHint.timer = window.setTimeout(() => {
+      fastHint.state = 'hidden';
+      renderFastHint();
+    }, 4000);
+  }
 }
 
 function renderFastScan() {
@@ -341,6 +361,12 @@ function renderFastScan() {
   button.disabled = fastScan.busy;
   button.textContent = fastScan.busy ? '等待 Windows 确认…' : action;
   button.className = `btn ${primary ? 'btn-primary' : 'btn-outline'} btn-start`;
+
+  // Set up or switched off elsewhere: the floating bar has nothing to offer.
+  if ((known.setup !== 'missing' || !known.enabled) && ['off', 'refused'].includes(fastHint.state)) {
+    fastHint.state = 'hidden';
+    renderFastHint();
+  }
 }
 
 /** The switch on the first-run "done" card: every day at nine. */
@@ -431,6 +457,13 @@ function initSettings() {
     renderFastScan();
   });
   $('st-fast-setup').addEventListener('click', () => setUpFastScan());
+  $('fast-hint-action').addEventListener('click', enableFromHint);
+  $('fast-hint-close').addEventListener('click', () => {
+    window.clearTimeout(fastHint.timer);
+    fastHint.state = 'hidden';
+    fastHint.dismissed = true;
+    renderFastHint();
+  });
 
   // "立即快照" in the tray menu: the same as the button on the overview.
   tauri.event
