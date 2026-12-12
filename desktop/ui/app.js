@@ -344,7 +344,7 @@ function render() {
     } else if (data.current) {
       renderContent(data.current);
     }
-    $('settings-data-dir').textContent = data ? data.status.data_dir : '';
+    renderSettings();
   }
   renderScan();
 }
@@ -489,6 +489,13 @@ function renderScan() {
     renderCleanup(snaps.list);
     renderDatabase(snaps.list);
   }
+
+  // The settings page can start a scan too ("添加目录").
+  $('st-scan-status').textContent = scanning ? status || `正在扫描 ${scan.path}…` : '';
+  $('st-add').disabled = scanning || Boolean(snaps.working);
+  const cancelThere = $('st-cancel');
+  cancelThere.hidden = !scanning;
+  cancelThere.disabled = cancelling;
 
   // First-run cards.
   $('welcome-start').disabled = scanning || !state.firstChoice;
@@ -999,6 +1006,7 @@ function init() {
   initWindowControls();
   initInspect();
   initSnapshots();
+  initSettings();
 
   const custom = el('button', {
     type: 'button',

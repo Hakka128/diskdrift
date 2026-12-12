@@ -353,12 +353,61 @@
   </div>
 </section>
 
-<!-- 设置（占位） -->
+<!-- 设置 -->
 <section id="view-settings" class="view" aria-label="设置" hidden>
-  <div class="notice">
+  <div class="stack">
     <h1 class="serif page-title">设置</h1>
-    <p class="lead">这一页还没做。之后可以在这里管理追踪的目录，设置自动快照、开机启动和托盘运行。</p>
-    <p class="quiet">数据现在保存在 <span id="settings-data-dir" class="mono selectable"></span></p>
+    <div class="settings-grid">
+
+      <div class="settings-col">
+        <section class="panel">
+          <h2 class="serif card-title">追踪的目录</h2>
+          <div id="st-roots" class="st-roots"></div>
+          <div class="st-add">
+            <button type="button" id="st-add" class="btn btn-outline">添加目录</button>
+            <button type="button" id="st-cancel" class="btn btn-outline" hidden>取消</button>
+            <span id="st-scan-status" class="quiet" role="status"></span>
+          </div>
+          <p class="note">添加目录时先选一个目录，然后立刻拍下它的第一张快照。“停止追踪”要等自动快照做好才有意义，现在还不能用。</p>
+        </section>
+
+        <section class="panel">
+          <h2 class="serif card-title">自动快照 <span class="pending-tag">还没做</span></h2>
+          <label class="switch-row is-disabled"><input type="checkbox" class="switch" disabled><span class="strong">自动拍快照</span></label>
+          <div class="field">
+            <span class="soft">多久拍一次</span>
+            <div class="segmented segmented-start" role="group" aria-label="多久拍一次">
+              <button type="button" disabled>每天</button>
+              <button type="button" disabled>每周</button>
+            </div>
+          </div>
+          <label class="field"><span class="soft">几点拍</span>
+            <input type="time" class="input input-time num" value="09:00" disabled></label>
+          <p class="note">现在每张快照都要自己点“立即快照”。自动快照做好之后在这里设置。</p>
+        </section>
+      </div>
+
+      <div class="settings-col">
+        <section class="panel">
+          <h2 class="serif card-title">后台运行 <span class="pending-tag">还没做</span></h2>
+          <label class="switch-row is-disabled"><input type="checkbox" class="switch" disabled><span><span class="strong">开机时自动启动</span><span class="soft">，只待在托盘里，不弹出窗口</span></span></label>
+          <label class="switch-row is-disabled"><input type="checkbox" class="switch" disabled><span class="strong">关掉窗口后继续在托盘运行</span></label>
+          <p class="note">现在关掉窗口，DiskDrift 就完全退出，不会在后台留下任何程序。</p>
+        </section>
+
+        <section class="panel">
+          <h2 class="serif card-title">数据</h2>
+          <div class="field">
+            <span>数据保存在</span>
+            <span id="st-data-dir" class="mono st-path selectable"></span>
+          </div>
+          <button type="button" id="st-open-data" class="btn btn-outline btn-start">打开这个文件夹</button>
+          <p class="panel-line">数据库现在占 <span id="st-db-size" class="num"></span>。<button type="button" id="st-to-snapshots" class="link">去快照页清理和压缩</button></p>
+          <p class="note">数据只存在这台电脑上，DiskDrift 不联网。</p>
+        </section>
+      </div>
+
+    </div>
   </div>
 </section>
 
@@ -368,6 +417,7 @@
 <script src="app.js"></script>
 <script src="inspect.js"></script>
 <script src="snapshots.js"></script>
+<script src="settings.js"></script>
 <script src="main.js"></script>
 </body>
 </html>

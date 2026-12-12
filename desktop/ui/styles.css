@@ -599,6 +599,46 @@ button:not(:disabled) { cursor: pointer; }
 .confirm-text { margin: 0; -webkit-user-select: text; user-select: text; }
 .confirm-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 
+/* ── settings ──────────────────────────────────────────────────────── */
+
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
+  gap: 24px;
+  align-items: start;
+}
+.settings-col { min-width: 0; display: flex; flex-direction: column; gap: 24px; }
+.st-roots { display: flex; flex-direction: column; border-bottom: 1px solid var(--line-soft); }
+.st-root {
+  padding: 12px 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  border-top: 1px solid var(--line-soft);
+}
+.st-root-text { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.st-path { font-size: 13px; overflow-wrap: anywhere; }
+.st-add { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.panel-line { margin: 0; }
+/* Marks a card whose controls do not work yet. */
+.pending-tag {
+  margin-left: 6px;
+  padding: 1px 9px;
+  border: 1px solid var(--control-line);
+  border-radius: 999px;
+  color: var(--ink-3);
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 600;
+  vertical-align: 2px;
+}
+.segmented-start { align-self: flex-start; }
+.segmented button:disabled { color: var(--ink-3); }
+.segmented button:disabled:hover { background: transparent; }
+.input-time { width: auto; align-self: flex-start; }
+.input:disabled { opacity: 0.5; }
+
 /* ── footer ────────────────────────────────────────────────────────── */
 
 .page-foot {
