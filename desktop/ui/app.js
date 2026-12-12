@@ -292,6 +292,7 @@ async function refresh() {
 /** Load the data of the page that is showing, beyond the overview's. */
 function refreshPage(options) {
   if (state.view === 'inspect') loadInspect(options);
+  if (state.view === 'snapshots') loadSnapshots(options);
 }
 
 /** Ask the running scan to stop; `take_snapshot` then resolves with null. */
@@ -474,6 +475,20 @@ function renderScan() {
   const cancel = $('snapshot-cancel');
   cancel.hidden = !scanning;
   cancel.disabled = cancelling;
+
+  // The snapshots page has the same button, and its maintenance actions
+  // wait while a scan runs.
+  $('sn-scan-status').textContent = scanning ? status : '';
+  const snapshotHere = $('sn-snapshot');
+  snapshotHere.disabled = scanning || Boolean(snaps.working);
+  snapshotHere.textContent = scanning ? '正在快照…' : '立即快照';
+  const cancelHere = $('sn-cancel');
+  cancelHere.hidden = !scanning;
+  cancelHere.disabled = cancelling;
+  if (snaps.list) {
+    renderCleanup(snaps.list);
+    renderDatabase(snaps.list);
+  }
 
   // First-run cards.
   $('welcome-start').disabled = scanning || !state.firstChoice;
@@ -983,6 +998,7 @@ function init() {
 
   initWindowControls();
   initInspect();
+  initSnapshots();
 
   const custom = el('button', {
     type: 'button',

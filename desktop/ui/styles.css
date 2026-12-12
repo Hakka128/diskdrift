@@ -521,6 +521,84 @@ button:not(:disabled) { cursor: pointer; }
 .t tfoot tr:last-child th { border-radius: 0 0 0 10px; }
 .t tfoot tr:last-child td:last-child { border-radius: 0 0 10px 0; }
 
+/* ── snapshots ─────────────────────────────────────────────────────── */
+
+.sn-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px 24px; }
+.sn-head-text { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.sn-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.sn-body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 24px; }
+.sn-list { flex: 999 1 520px; }
+.sn-side { flex: 1 1 300px; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.sn-db-title { margin-top: 10px; padding-top: 18px; border-top: 1px solid var(--line-soft); }
+.sn-db-size { font-size: 26px; font-weight: 700; line-height: 1.2; }
+.sn-db-path { font-size: 12.5px; color: var(--ink-3); overflow-wrap: anywhere; }
+
+.t-snapshots thead th { text-align: left; }
+.t-snapshots thead .col-pick { width: 9%; }
+.t-snapshots thead .col-id { width: 10%; }
+.t-snapshots thead .col-when { width: 27%; }
+.t-snapshots thead .col-size { width: 18%; text-align: right; }
+.t-snapshots thead .col-keep { width: 18%; }
+.t-snapshots tbody th { font-weight: 700; }
+.t-snapshots tbody td.pick { padding: 0 4px; text-align: left; }
+.t-snapshots tbody td.when { text-align: left; }
+.t-snapshots tbody td.size { color: var(--ink); }
+.t-snapshots tbody td.keep { text-align: left; }
+.t-snapshots tbody td.grow { color: var(--grow-text); }
+.t-snapshots tbody td.shrink { color: var(--shrink); }
+.t tbody td.soft-cell { color: var(--ink-3); }
+
+/* The tick box that picks a snapshot for comparison. */
+.tick {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+}
+.tick-box {
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid var(--ink-3);
+  border-radius: 4px;
+  background: var(--card);
+  color: var(--card);
+}
+.tick[aria-pressed="true"] .tick-box { border-color: var(--ink); background: var(--ink); }
+.pill-outline { border: 1px solid var(--ink); color: var(--ink); }
+
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field-row { display: flex; align-items: center; gap: 8px; }
+.input {
+  width: 96px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--input-line);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+}
+
+/* A second, explicit step before anything is deleted or rewritten. */
+.confirm {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border: 1px solid var(--ink);
+  border-radius: 10px;
+  background: var(--ground);
+}
+.confirm-text { margin: 0; -webkit-user-select: text; user-select: text; }
+.confirm-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+
 /* ── footer ────────────────────────────────────────────────────────── */
 
 .page-foot {

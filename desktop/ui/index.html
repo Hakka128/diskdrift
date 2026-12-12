@@ -271,12 +271,85 @@
   </div>
 </section>
 
-<!-- 快照（占位） -->
+<!-- 快照 -->
 <section id="view-snapshots" class="view" aria-label="快照" hidden>
-  <div class="notice">
+
+  <div id="sn-notice" class="notice" hidden>
     <h1 class="serif page-title">快照</h1>
-    <p class="lead">这一页还没做。之后会在这里列出全部快照，可以挑两个来对比，也可以清理旧快照。</p>
-    <p class="quiet">现在可以先用命令行：<span class="mono">diskdrift history</span> 和 <span class="mono">diskdrift prune</span></p>
+    <p id="sn-notice-text" class="lead"></p>
+  </div>
+
+  <div id="sn-content" class="stack" hidden>
+
+    <div class="sn-head">
+      <div class="sn-head-text">
+        <div id="sn-root" class="mono quiet selectable"></div>
+        <h1 id="sn-title" class="serif hero-title"></h1>
+        <p id="sn-summary" class="hero-summary"></p>
+      </div>
+      <div class="sn-actions">
+        <span id="sn-scan-status" class="quiet" role="status"></span>
+        <button type="button" id="sn-compare" class="btn btn-outline" disabled></button>
+        <button type="button" id="sn-cancel" class="btn btn-outline" hidden>取消</button>
+        <button type="button" id="sn-snapshot" class="btn btn-primary">立即快照</button>
+      </div>
+    </div>
+
+    <div class="sn-body">
+
+      <section class="card sn-list">
+        <div class="card-head">
+          <h2 class="serif card-title">全部快照</h2>
+          <span class="quiet">勾选两个快照来对比</span>
+        </div>
+        <div class="table-scroll">
+          <table class="t t-snapshots">
+            <thead><tr>
+              <th scope="col" class="col-pick">对比</th>
+              <th scope="col" class="col-id">快照</th>
+              <th scope="col" class="col-when">时间</th>
+              <th scope="col" class="col-size">总大小</th>
+              <th scope="col" class="col-size">较上次</th>
+              <th scope="col" class="col-keep">清理预览</th>
+            </tr></thead>
+            <tbody id="sn-rows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <aside class="card sn-side">
+        <h2 class="serif card-title">保留策略</h2>
+        <label class="field"><span>这么多天以内的快照全部保留</span>
+          <span class="field-row"><input type="number" id="sn-recent" class="input num" min="1" step="1" inputmode="numeric">天</span></label>
+        <label class="field"><span>这么多天以内每天留一个</span>
+          <span class="field-row"><input type="number" id="sn-daily" class="input num" min="2" step="1" inputmode="numeric">天</span></label>
+        <label class="field"><span>这么多天以内每周留一个</span>
+          <span class="field-row"><input type="number" id="sn-weekly" class="input num" min="3" step="1" inputmode="numeric">天</span></label>
+        <p id="sn-cleanup-text" class="panel-text"></p>
+        <div id="sn-cleanup-confirm" class="confirm" role="alertdialog" aria-labelledby="sn-cleanup-confirm-text" hidden>
+          <p id="sn-cleanup-confirm-text" class="confirm-text"></p>
+          <div class="confirm-actions">
+            <button type="button" id="sn-cleanup-yes" class="btn btn-primary">确定清理</button>
+            <button type="button" id="sn-cleanup-no" class="btn btn-outline">取消</button>
+          </div>
+        </div>
+        <button type="button" id="sn-cleanup" class="btn btn-outline btn-start"></button>
+
+        <h2 class="serif card-title sn-db-title">数据库</h2>
+        <div id="sn-db-size" class="serif sn-db-size"></div>
+        <div id="sn-db-path" class="mono sn-db-path selectable"></div>
+        <p class="panel-text">清理快照后文件不会自己变小，压缩一次才会释放空间。</p>
+        <div id="sn-compact-confirm" class="confirm" role="alertdialog" aria-labelledby="sn-compact-confirm-text" hidden>
+          <p id="sn-compact-confirm-text" class="confirm-text"></p>
+          <div class="confirm-actions">
+            <button type="button" id="sn-compact-yes" class="btn btn-primary">开始压缩</button>
+            <button type="button" id="sn-compact-no" class="btn btn-outline">取消</button>
+          </div>
+        </div>
+        <button type="button" id="sn-compact" class="btn btn-outline btn-start">压缩数据库</button>
+      </aside>
+
+    </div>
   </div>
 </section>
 
@@ -294,6 +367,7 @@
 </div>
 <script src="app.js"></script>
 <script src="inspect.js"></script>
+<script src="snapshots.js"></script>
 <script src="main.js"></script>
 </body>
 </html>

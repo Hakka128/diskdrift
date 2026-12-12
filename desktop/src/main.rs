@@ -12,6 +12,7 @@ mod drill;
 mod messages;
 mod overview;
 mod snap_layout;
+mod snapshots;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,6 +22,7 @@ use std::time::{Duration, Instant};
 use diskdrift::config;
 use diskdrift::error::{DiskDriftError, Result as LibResult};
 use diskdrift::json::JsonSnapshotReportV1;
+use diskdrift::retention::RetentionPolicy;
 use diskdrift::since;
 use diskdrift::snapshot::service::SnapshotService;
 use serde::Serialize;
@@ -33,10 +35,32 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
 
 #[derive(Default)]
 struct AppState {
-    /// One scan at a time: a second one would only fight the first for the disk.
+    /// One writer at a time: a snapshot, a clean-up or a compaction. They
+    /// would only fight each other for the disk and the database lock.
+    writing: Arc<AtomicBool>,
+    /// A scan is running (so there is something for `cancel_snapshot` to stop).
     scanning: Arc<AtomicBool>,
     /// Set by `cancel_snapshot`; the running scan checks it before every entry.
     cancel: Arc<AtomicBool>,
+}
+
+/// Held for as long as one command writes to the database; released on drop,
+/// whichever way the command ends.
+struct Writing(Arc<AtomicBool>);
+
+impl Writing {
+    fn begin(state: &AppState) -> Result<Self, String> {
+        if state.writing.swap(true, Ordering::SeqCst) {
+            return Err("正在拍快照、清理或压缩，等它结束再试。".to_string());
+        }
+        Ok(Self(state.writing.clone()))
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 /// The comparison a page asks for: `since` uses the CLI's `--since` syntax
@@ -81,6 +105,78 @@ fn inspect(
     build().map_err(|e| messages::describe(&e))
 }
 
+fn retention_policy(recent_days: u32, daily_days: u32, weekly_days: u32) -> RetentionPolicy {
+    RetentionPolicy {
+        recent_days,
+        daily_days,
+        weekly_days,
+    }
+}
+
+/// Everything the snapshots page shows: the root's snapshots and what the
+/// three-tier retention policy would clean up. `None` without any snapshot.
+#[tauri::command(async)]
+fn snapshots(
+    root: Option<String>,
+    recent_days: u32,
+    daily_days: u32,
+    weekly_days: u32,
+) -> Result<Option<snapshots::SnapshotList>, String> {
+    let build = || -> LibResult<Option<snapshots::SnapshotList>> {
+        let data_dir = config::data_dir(None)?;
+        let policy = retention_policy(recent_days, daily_days, weekly_days);
+        snapshots::list(&data_dir, root.as_deref(), policy, now_ms())
+    };
+    build().map_err(|e| messages::describe(&e))
+}
+
+/// Delete the snapshots the policy no longer keeps. `previewed` must be the
+/// ids the page showed as "will be cleaned up": if the plan has changed since,
+/// nothing is deleted and the page is told to look again. Returns how many
+/// snapshots were deleted.
+#[tauri::command(async)]
+fn clean_up_snapshots(
+    state: State<'_, AppState>,
+    recent_days: u32,
+    daily_days: u32,
+    weekly_days: u32,
+    previewed: Vec<i64>,
+) -> Result<i64, String> {
+    let _writing = Writing::begin(&state)?;
+    let run = || -> LibResult<snapshots::CleanUp> {
+        let data_dir = config::data_dir(None)?;
+        let policy = retention_policy(recent_days, daily_days, weekly_days);
+        snapshots::clean_up(&data_dir, policy, &previewed, now_ms())
+    };
+    match run() {
+        Ok(snapshots::CleanUp::Removed(count)) => Ok(count),
+        Ok(snapshots::CleanUp::Stale) => {
+            Err("要清理的快照和刚才预览的不一样了，没有删除任何东西。请再看一遍预览。".to_string())
+        }
+        Err(e) => Err(messages::describe(&e)),
+    }
+}
+
+/// Shrink the database file. Can take a while on a large database, so it runs
+/// off the main thread.
+#[tauri::command]
+async fn compact_database(state: State<'_, AppState>) -> Result<snapshots::Compacted, String> {
+    let _writing = Writing::begin(&state)?;
+    let outcome = tauri::async_runtime::spawn_blocking(|| -> LibResult<snapshots::Compacted> {
+        let data_dir = config::data_dir(None)?;
+        snapshots::compact(&data_dir)
+    })
+    .await;
+    match outcome {
+        Ok(result) => result.map_err(|e| messages::describe(&e)),
+        Err(e) => Err(format!("压缩意外中断：{e}")),
+    }
+}
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
 /// Show a directory in the system file manager. Only existing directories
 /// are opened; the path is passed as one argument, never through a shell.
 #[tauri::command]
@@ -113,10 +209,9 @@ async fn take_snapshot(
     path: String,
     on_progress: Channel<u64>,
 ) -> Result<Option<JsonSnapshotReportV1>, String> {
+    let _writing = Writing::begin(&state)?;
     let scanning = state.scanning.clone();
-    if scanning.swap(true, Ordering::SeqCst) {
-        return Err("已经有一个快照在进行，等它完成再试。".to_string());
-    }
+    scanning.store(true, Ordering::SeqCst);
     let cancel = state.cancel.clone();
     cancel.store(false, Ordering::SeqCst);
     let outcome = tauri::async_runtime::spawn_blocking(move || {
@@ -227,6 +322,9 @@ fn main() {
             overview,
             inspect,
             open_folder,
+            snapshots,
+            clean_up_snapshots,
+            compact_database,
             take_snapshot,
             cancel_snapshot,
             pick_folder,

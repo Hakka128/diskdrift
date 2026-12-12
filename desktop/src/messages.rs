@@ -23,6 +23,11 @@ pub fn describe(err: &DiskDriftError) -> String {
             path.display()
         ),
         DiskDriftError::Cancelled => "快照已取消，没有保存任何内容。".to_string(),
+        DiskDriftError::NotInitialized | DiskDriftError::NoSnapshots => "还没有快照。".to_string(),
+        DiskDriftError::BadPolicy(_) => "三个天数要一个比一个大，而且第一个至少是 1。".to_string(),
+        DiskDriftError::PruneSafety(detail) => {
+            format!("为了安全没有清理：{detail}")
+        }
         DiskDriftError::NewerSchema => {
             "这个数据库是更新版本的 DiskDrift 建的，请先升级 DiskDrift。".to_string()
         }
