@@ -605,8 +605,17 @@ async fn set_up_fast_scan() -> Result<fastscan::FastScanState, String> {
             settings::save(&dir, &settings).map_err(|e| format!("保存设置没有成功：{e}"))?;
             Ok(fastscan::state(&dir))
         }
-        Err(fastscan::SetupError::Declined) => Err("没有获得授权，仍逐个目录扫描。".to_string()),
-        Err(fastscan::SetupError::Failed(why)) => Err(format!("快速扫描没有设好：{why}")),
+        Err(failure) => {
+            // Asked once is enough: the offer does not come back by itself;
+            // the settings page keeps a button for another try.
+            let mut settings = settings::load(&dir);
+            settings.fast_scan_declined = true;
+            let _ = settings::save(&dir, &settings);
+            Err(match failure {
+                fastscan::SetupError::Declined => "没有获得授权，仍逐个目录扫描。".to_string(),
+                fastscan::SetupError::Failed(why) => format!("快速扫描没有设好：{why}"),
+            })
+        }
     }
 }
 

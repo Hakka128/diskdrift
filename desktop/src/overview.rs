@@ -48,8 +48,14 @@ pub struct RootOverview {
     pub root: String,
     pub snapshot_count: u64,
     pub latest: SnapshotDetail,
-    /// `None` when this root has a single snapshot: nothing to compare yet.
+    /// `None` when there is nothing to compare yet: a single snapshot, or a
+    /// single one read the way the latest was (see `method_changed`).
     pub comparison: Option<Comparison>,
+    /// The latest snapshot is the first read this way ("walk" or "index")
+    /// after earlier ones read the other way, so it is not compared with them.
+    pub method_changed: bool,
+    /// How the latest snapshot was read: "walk" or "index".
+    pub latest_method: String,
 }
 
 /// What changed in the selected root over the requested window.
@@ -137,12 +143,17 @@ pub fn build(
         .and_then(|wanted| roots.iter().find(|r| r.root == wanted))
         .or_else(|| roots.first());
     let current = match selected {
-        Some(summary) => Some(RootOverview {
-            root: summary.root.clone(),
-            snapshot_count: summary.snapshot_count,
-            latest: summary.latest.clone(),
-            comparison: compare(&storage, &snapshots, &summary.root, choice)?,
-        }),
+        Some(summary) => {
+            let (method_changed, latest_method) = method_change(&snapshots, &summary.root);
+            Some(RootOverview {
+                root: summary.root.clone(),
+                snapshot_count: summary.snapshot_count,
+                latest: summary.latest.clone(),
+                comparison: compare(&storage, &snapshots, &summary.root, choice)?,
+                method_changed,
+                latest_method,
+            })
+        }
         None => None,
     };
 
@@ -151,6 +162,20 @@ pub fn build(
         roots,
         current,
     })
+}
+
+/// Whether `root`'s latest snapshot is the only one read its way while
+/// earlier ones exist, and that way.
+fn method_change(snapshots: &[SnapshotRecord], root: &str) -> (bool, String) {
+    let of_root: Vec<&SnapshotRecord> = snapshots.iter().filter(|s| s.root_path == root).collect();
+    let Some(latest) = of_root.last() else {
+        return (false, "walk".to_string());
+    };
+    let same = of_root
+        .iter()
+        .filter(|s| s.scan_method == latest.scan_method)
+        .count();
+    (of_root.len() > 1 && same == 1, latest.scan_method.clone())
 }
 
 fn compare(
@@ -355,6 +380,54 @@ mod tests {
             }
         );
         assert_eq!(overview.status.snapshot_count, 1);
+        assert!(!current.method_changed);
+        assert_eq!(current.latest_method, "walk");
+    }
+
+    #[test]
+    fn the_first_index_read_after_walks_is_not_compared() {
+        use diskdrift::storage::models::SnapshotExtras;
+        let td = TempDir::new().unwrap();
+        let mut storage = Storage::init(td.path()).unwrap();
+        save(&mut storage, "R", T0, &[("a", 100)]);
+        save(&mut storage, "R", T0 + DAY_MS, &[("a", 110)]);
+        let index_read = |storage: &mut Storage, at: i64, size: u64| {
+            storage
+                .save_snapshot_with(
+                    &NewSnapshot {
+                        created_at_ms: at,
+                        root_path: "R".into(),
+                        total_size: size,
+                        file_count: 1,
+                        dir_count: 1,
+                        scan_duration_ms: 4_900,
+                        skipped_count: 0,
+                        entries: vec![EntryToWrite {
+                            path: "R".into(),
+                            size,
+                            file_count: 1,
+                            dir_count: 1,
+                        }],
+                    },
+                    &SnapshotExtras {
+                        scan_method: Some("index".into()),
+                        ..SnapshotExtras::default()
+                    },
+                )
+                .unwrap()
+        };
+        index_read(&mut storage, T0 + 2 * DAY_MS, 125);
+
+        let current = build(td.path(), None, WEEK).unwrap().current.unwrap();
+        assert!(current.comparison.is_none(), "not compared with the walks");
+        assert!(current.method_changed);
+        assert_eq!(current.latest_method, "index");
+
+        index_read(&mut storage, T0 + 3 * DAY_MS, 130);
+        let current = build(td.path(), None, WEEK).unwrap().current.unwrap();
+        assert!(!current.method_changed);
+        let diff = &current.comparison.expect("two index reads").diff;
+        assert_eq!(diff.delta_bytes, 5);
     }
 
     #[test]

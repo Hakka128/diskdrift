@@ -233,7 +233,15 @@ async function pickFolder(startDir) {
 }
 
 async function startSnapshot(path) {
-  if (state.scan || !path) return;
+  if (state.scan || state.offering || !path) return;
+  // The first time, offer fast scans (Windows asks for administrator rights).
+  state.offering = true;
+  try {
+    await offerFastScan();
+  } finally {
+    state.offering = false;
+  }
+  if (state.scan) return;
   const firstRun = state.welcome !== null;
   state.scan = { path, visited: 0, cancelling: false };
   state.welcomeError = null;
@@ -298,6 +306,7 @@ function refreshPage(options) {
   if (state.view === 'settings') {
     loadAutoState();
     loadTrayState();
+    loadFastScan();
   }
 }
 
@@ -570,12 +579,33 @@ function renderContent(current) {
 /** A root with one snapshot: show what is known, say what is missing. */
 function renderSingle(current, now) {
   const latest = current.latest;
+  if (current.method_changed) {
+    renderMethodChanged(current, now);
+    return;
+  }
   $('hero-caption').textContent =
     `只有一张快照 · #${latest.snapshot_id} · ${formatWhen(latest.created_at, now)}`;
   $('hero-title').replaceChildren(`现在 ${formatSize(latest.total_size_bytes)}`);
   $('hero-summary').replaceChildren(
     el('span', { class: 'mono', text: current.root }),
     ' 只有这一张快照，还比不出变化。过一段时间再点“立即快照”，这里就会列出变大和变小的目录。',
+  );
+}
+
+/**
+ * The latest snapshot is the first read another way (fast scan or not): it
+ * sees other folders, so it starts the comparison over.
+ */
+function renderMethodChanged(current, now) {
+  const latest = current.latest;
+  const fast = current.latest_method === 'index';
+  $('hero-caption').textContent =
+    `${fast ? '快速扫描' : '逐个目录扫描'}的第一张快照 · #${latest.snapshot_id} · ${formatWhen(latest.created_at, now)}`;
+  $('hero-title').replaceChildren(fast ? '从这张起改用快速扫描' : '这张改回了逐个目录扫描');
+  $('hero-summary').replaceChildren(
+    fast
+      ? '快速扫描还能看到以前进不去的文件夹，和之前的快照放在一起比会多算，所以从这张重新开始比。再拍一张，就能看到变化。'
+      : '这次没能用快速扫描。逐个目录扫描看不到一些文件夹，和快速扫描的快照放在一起比会少算，所以从这张重新开始比。',
   );
 }
 

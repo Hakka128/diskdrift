@@ -470,6 +470,15 @@
     <div class="settings-grid">
 
       <div class="settings-col">
+        <section id="st-fast" class="panel" hidden>
+          <h2 class="serif card-title">扫描方式</h2>
+          <label class="switch-row"><input type="checkbox" id="st-fast-on" class="switch"><span><span class="strong">快速扫描</span><span class="soft">，读磁盘索引</span></span></label>
+          <p id="st-fast-status" class="note" role="status"></p>
+          <p id="st-fast-other" class="note" hidden></p>
+          <p id="st-fast-problem" class="panel-error" role="alert" hidden></p>
+          <button type="button" id="st-fast-setup" class="btn btn-primary btn-start" hidden>授权</button>
+        </section>
+
         <section class="panel">
           <h2 class="serif card-title">追踪的目录</h2>
           <div id="st-roots" class="st-roots"></div>
@@ -530,6 +539,21 @@
 </main>
 </div>
 </div>
+<dialog id="fast-offer" class="modal" aria-labelledby="fast-offer-title">
+  <div class="modal-head">
+    <span class="modal-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3L5 13.5h6L10 21l8-10.5h-6z"/></svg></span>
+    <h2 id="fast-offer-title" class="serif modal-title">开启快速扫描？</h2>
+  </div>
+  <dl class="modal-facts">
+    <dt>速度</dt><dd>直接读磁盘索引，整个 C 盘几秒扫完</dd>
+    <dt>权限</dt><dd>需要管理员权限，Windows 只问这一次</dd>
+    <dt>只读</dt><dd>只读索引，不改动任何文件</dd>
+  </dl>
+  <div class="modal-actions">
+    <button type="button" id="fast-offer-later" class="btn btn-outline">以后再说</button>
+    <button type="button" id="fast-offer-enable" class="btn btn-primary">开启快速扫描</button>
+  </div>
+</dialog>
 <script src="app.js"></script>
 <script src="drives.js"></script>
 <script src="space.js"></script>
