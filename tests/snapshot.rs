@@ -107,10 +107,11 @@ fn cancelled_snapshot_stores_nothing_and_the_service_stays_usable() {
     let data_dir = td.path().join("data");
     let mut service = SnapshotService::new(data_dir.clone()).unwrap();
 
-    // Cancel part-way through the scan, as another thread would.
+    // Cancel part-way through the scan, as another thread would. (`>=`: a
+    // scan of the volume index reports progress in steps, not one by one.)
     let cancel = AtomicBool::new(false);
     let mut on_progress = |n: u64| {
-        if n == 5 {
+        if n >= 5 {
             cancel.store(true, Ordering::Relaxed);
         }
     };

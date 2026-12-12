@@ -65,8 +65,12 @@ jobs:
           echo "LABEL=$LABEL" >> "$GITHUB_ENV"
           echo "version $VERSION, label $LABEL"
 
+      # The runners are administrators, so a scan would read the NTFS volume
+      # index; the tests expect the directory walk, as in CI.
       - name: Quick tests (native host)
         run: cargo test
+        env:
+          DISKDRIFT_SCAN_METHOD: walk
 
       - name: Build release
         run: cargo build --release --target ${{ matrix.target }}
@@ -106,6 +110,8 @@ jobs:
       # The desktop app. CI tests it too; this run checks the tagged commit.
       - name: Desktop tests
         run: cargo test -p diskdrift-desktop
+        env:
+          DISKDRIFT_SCAN_METHOD: walk
 
       - name: Install the Tauri CLI
         run: cargo install tauri-cli --version 2.13.0 --locked
