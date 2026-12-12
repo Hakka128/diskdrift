@@ -312,6 +312,7 @@ mod tests {
                 &SnapshotExtras {
                     volume: volume.map(|(total, free)| VolumeSpace { total, free }),
                     large_files: Vec::new(),
+                    scan_method: None,
                 },
             )
             .unwrap();

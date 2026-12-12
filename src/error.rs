@@ -77,6 +77,11 @@ pub enum DiskDriftError {
     #[error("no snapshot of root `{root}` earlier than {requested} — record more snapshots first")]
     NoEarlierSnapshot { root: String, requested: String },
 
+    /// The newest snapshot of a root was read another way (walk / volume
+    /// index) than every earlier one; the two see different folders.
+    #[error("the latest snapshot of root `{root}` was read differently from the earlier ones (directory walk vs. volume index), so it is not compared with them; changes show again from the next snapshot")]
+    ScanMethodChanged { root: String },
+
     #[error("invalid retention policy: {0}")]
     BadPolicy(String),
 

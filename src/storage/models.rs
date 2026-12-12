@@ -32,12 +32,15 @@ pub struct SnapshotRecord {
     pub skipped_count: i64,
     /// "apparent" in Milestone 1 ("allocated" reserved).
     pub size_kind: String,
+    /// How the tree was read: "walk" or "index" (schema v5; older snapshots
+    /// read as "walk"). See [`crate::scanner::ScanMethod`].
+    pub scan_method: String,
 }
 
 /// Column order is shared by every SELECT in `database.rs` — keep in sync!
 pub fn snapshot_column_list() -> &'static str {
     "id, created_at, root_path, total_size, file_count, dir_count, \
-     scan_duration_ms, skipped_count, size_kind"
+     scan_duration_ms, skipped_count, size_kind, COALESCE(scan_method, 'walk')"
 }
 
 impl SnapshotRecord {
@@ -52,6 +55,7 @@ impl SnapshotRecord {
             scan_duration_ms: row.get(6)?,
             skipped_count: row.get(7)?,
             size_kind: row.get(8)?,
+            scan_method: row.get(9)?,
         })
     }
 
@@ -147,6 +151,9 @@ pub struct VolumePoint {
 pub struct SnapshotExtras {
     pub volume: Option<VolumeSpace>,
     pub large_files: Vec<LargeFileToWrite>,
+    /// "walk" or "index" (schema v5); `None` is stored as unknown and read
+    /// back as "walk".
+    pub scan_method: Option<String>,
 }
 
 /// Full payload for `Storage::save_snapshot`.

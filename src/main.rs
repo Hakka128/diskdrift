@@ -21,6 +21,7 @@ use diskdrift::output::{
     size as fmt_size, top as render_top,
 };
 use diskdrift::retention::{self, RetentionPolicy};
+use diskdrift::scanner::ScanMethod;
 use diskdrift::since;
 use diskdrift::snapshot::service::{SnapshotService, StatusReport};
 use diskdrift::storage::Storage;
@@ -159,9 +160,13 @@ fn run_snapshot(cli: &Cli, raw_path: &Path, json: bool) -> Result<()> {
         println!("{}", fmt_size::format(outcome.total_size));
         println!();
         println!(
-            "Snapshot #{} saved in {}",
+            "Snapshot #{} saved in {} ({})",
             outcome.snapshot_id,
-            human::duration(outcome.elapsed)
+            human::duration(outcome.elapsed),
+            match outcome.method {
+                ScanMethod::Index => "read from the volume index",
+                ScanMethod::Walk => "walked directory by directory",
+            }
         );
 
         if outcome.skipped_count > 0 {

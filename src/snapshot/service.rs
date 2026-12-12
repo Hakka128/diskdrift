@@ -29,6 +29,8 @@ pub struct SnapshotOutcome {
     pub elapsed: Duration,
     /// Non-fatal scan problems (permission/vanished/IO), carried for `--json`.
     pub warnings: Vec<crate::scanner::ScanWarning>,
+    /// How the tree was read.
+    pub method: crate::scanner::ScanMethod,
 }
 
 /// What `diskdrift status` reports.
@@ -142,6 +144,7 @@ impl SnapshotService {
             skipped_count: result.summary.skipped_count,
             elapsed: result.summary.elapsed,
             warnings: result.warnings,
+            method: result.method,
         })
     }
 
@@ -189,6 +192,7 @@ impl SnapshotService {
                     modified_at_ms: f.modified_at_ms,
                 })
                 .collect(),
+            scan_method: Some(result.method.as_str().to_string()),
         };
         self.storage.save_snapshot_with(&input, &extras)
     }
