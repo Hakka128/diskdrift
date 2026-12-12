@@ -10,7 +10,6 @@ categories = ["command-line-utilities", "filesystem"]
 readme = "README.md"
 
 [dependencies]
-anyhow = "1"
 chrono = "0.4"
 clap = { version = "4", features = ["derive"] }
 indicatif = "0.17"

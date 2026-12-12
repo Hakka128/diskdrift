@@ -2,8 +2,8 @@
 //!
 //! Every error that can reach the user writes a complete, human-readable
 //! message in its `Display` impl; the CLI layer never dumps internal
-//! backtraces at the user. `anyhow` is reserved for the binary entry point,
-//! which does not need to add context on top of these messages.
+//! backtraces at the user. The binary entry point prints these messages
+//! as-is; it adds no extra context layer.
 
 use std::path::PathBuf;
 
