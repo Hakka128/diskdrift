@@ -9,8 +9,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use diskdrift::scanner::{
-    scan, ScanMethod, ScanMethodChoice, ScanOptions, ScanResult, DIR_LARGEST_MIN_BYTES,
+    scan, scan_with_index, ScanMethod, ScanMethodChoice, ScanOptions, ScanResult, VolumeIndex,
+    DIR_LARGEST_MIN_BYTES,
 };
+use diskdrift::snapshot::service::SnapshotService;
+use std::sync::atomic::AtomicBool;
 use tempfile::TempDir;
 
 fn volume_of(path: &Path) -> String {
@@ -153,6 +156,64 @@ fn the_index_reads_what_a_walk_reads() {
         &run(&root, ScanMethodChoice::Walk, None, Some(2)),
         &run(&root, ScanMethodChoice::Index, None, Some(2)),
     );
+}
+
+/// What the desktop app's elevated helper does (read a volume, save it), and
+/// what the app then does with ordinary rights (load it, scan a root).
+#[test]
+fn an_index_saved_to_a_file_scans_like_a_walk() {
+    let td = TempDir::new().unwrap();
+    let root = td.path().join("root");
+    fs::create_dir_all(&root).unwrap();
+    if !elevated(&root) {
+        eprintln!("skipped: reading the volume index needs administrator rights");
+        return;
+    }
+    tree(&root);
+    flush_volume(&root);
+
+    let file = td.path().join("volume.ddix");
+    let read = VolumeIndex::read_volume(&root).unwrap();
+    read.save(&file).unwrap();
+    assert!(!td.path().join("volume.ddix.partial").exists());
+    let index = VolumeIndex::load(&file).unwrap();
+    assert_eq!(index.volume(), read.volume());
+    assert_eq!(
+        index.volume(),
+        diskdrift::scanner::volume_of(&root).unwrap()
+    );
+
+    let opts = |exclude: Option<PathBuf>| ScanOptions {
+        root: root.clone(),
+        exclude,
+        max_depth: None,
+        method: ScanMethodChoice::Walk,
+    };
+    let from_index = scan_with_index(&opts(None), &index, None).unwrap();
+    assert_same(&run(&root, ScanMethodChoice::Walk, None, None), &from_index);
+    assert!(from_index.summary.elapsed >= index.read_duration());
+    let exclude = Some(root.join("many"));
+    assert_same(
+        &run(&root, ScanMethodChoice::Walk, exclude.clone(), None),
+        &scan_with_index(&opts(exclude), &index, None).unwrap(),
+    );
+
+    // A directory made after the volume was read is not in the index.
+    let late = root.join("late");
+    fs::create_dir_all(&late).unwrap();
+    let late_opts = ScanOptions {
+        root: late.clone(),
+        ..opts(None)
+    };
+    assert!(scan_with_index(&late_opts, &index, None).is_err());
+
+    // Through the snapshot service, as the app takes it.
+    let mut service = SnapshotService::new(td.path().join("data")).unwrap();
+    let outcome = service
+        .run_snapshot_with_index(&root, &index, &AtomicBool::new(false))
+        .unwrap();
+    assert_eq!(outcome.method, ScanMethod::Index);
+    assert_eq!(outcome.total_size, from_index.summary.total_size);
 }
 
 #[test]

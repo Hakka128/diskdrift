@@ -3,19 +3,25 @@
 //! name, directory and size. On a 480 GB system drive this takes about 4 s
 //! where a walk takes about 40 s.
 //!
-//! It needs administrator rights (Windows only lets them open a volume) and
-//! an NTFS volume; [`super::scan`] falls back to a walk otherwise. The index
-//! is read as the disk holds it, so changes from the last few seconds that
-//! Windows has not written out yet may be missing.
+//! Reading a volume needs administrator rights (Windows only lets them open
+//! one) and NTFS; [`super::scan`] falls back to a walk otherwise. A program
+//! without those rights can still use the index through a [`VolumeIndex`]
+//! that an elevated helper read and saved to a file.
+//!
+//! The index is read as the disk holds it, so changes from the last few
+//! seconds that Windows has not written out yet may be missing.
 
+mod indexfile;
 mod record;
 mod tree;
 #[cfg(windows)]
 mod volume;
 
+use std::fs::File;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use super::ScanResult;
 
@@ -27,33 +33,105 @@ pub(crate) struct IndexOptions<'a> {
     pub cancel: Option<&'a AtomicBool>,
 }
 
-#[cfg(windows)]
-pub(crate) fn scan(
-    opts: &IndexOptions<'_>,
-    on_progress: &mut dyn FnMut(u64),
-) -> io::Result<ScanResult> {
-    use super::{ScanMethod, ScanSummary, ScanWarning, WarningKind};
-    use std::time::Instant;
+#[cfg(not(windows))]
+fn unsupported() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        "the volume index is read on Windows only",
+    )
+}
 
-    let started = Instant::now();
-    let vol = volume::read(opts.root, on_progress, opts.cancel)?;
-    let built = tree::build(
-        &vol.records,
-        &tree::TreeOptions {
-            root: opts.root,
-            root_rec: vol.root_rec,
-            exclude: opts.exclude,
-            max_depth: opts.max_depth,
-            cancel: opts.cancel,
-        },
-    )?;
+/// One volume's index as read from the disk: every file's name, directory,
+/// size and modification time. [`VolumeIndex::read_volume`] needs
+/// administrator rights; saving it, loading it back and
+/// [`super::scan_with_index`] do not.
+pub struct VolumeIndex {
+    records: tree::Records,
+    header: indexfile::Header,
+}
+
+impl VolumeIndex {
+    /// Read the index of the volume holding `path` (Windows, administrator
+    /// rights, NTFS).
+    #[cfg(windows)]
+    pub fn read_volume(path: &Path) -> io::Result<VolumeIndex> {
+        let device = volume::volume_device(path)?;
+        let started = std::time::Instant::now();
+        let records = volume::read_device(&device, &mut |_| {}, None)?;
+        Ok(VolumeIndex {
+            records,
+            header: indexfile::Header {
+                volume: device.to_string_lossy().into_owned(),
+                created_at_ms: chrono::Utc::now().timestamp_millis(),
+                read_ms: started.elapsed().as_millis() as u64,
+            },
+        })
+    }
+
+    #[cfg(not(windows))]
+    pub fn read_volume(_path: &Path) -> io::Result<VolumeIndex> {
+        Err(unsupported())
+    }
+
+    /// Write it to `path`, replacing what is there only once it is complete.
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        let mut partial = path.as_os_str().to_owned();
+        partial.push(".partial");
+        let partial = PathBuf::from(partial);
+        let written = File::create(&partial)
+            .and_then(|file| indexfile::write(&self.records, &self.header, &file).map(|()| file))
+            .and_then(|file| file.sync_all());
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&partial);
+            return Err(e);
+        }
+        std::fs::rename(&partial, path)
+    }
+
+    /// Read one back from a file [`VolumeIndex::save`] wrote.
+    pub fn load(path: &Path) -> io::Result<VolumeIndex> {
+        let (records, header) = indexfile::read(File::open(path)?)?;
+        Ok(VolumeIndex { records, header })
+    }
+
+    /// The volume's device path (`\\?\Volume{…}`).
+    pub fn volume(&self) -> &str {
+        &self.header.volume
+    }
+
+    /// When the volume was read, Unix epoch milliseconds (UTC).
+    pub fn created_at_ms(&self) -> i64 {
+        self.header.created_at_ms
+    }
+
+    /// How long reading the volume took.
+    pub fn read_duration(&self) -> Duration {
+        Duration::from_millis(self.header.read_ms)
+    }
+}
+
+/// The device path of the volume holding `path` (`\\?\Volume{…}`), as
+/// [`VolumeIndex::volume`] spells it.
+#[cfg(windows)]
+pub(crate) fn volume_of(path: &Path) -> io::Result<String> {
+    Ok(volume::volume_device(path)?.to_string_lossy().into_owned())
+}
+
+#[cfg(not(windows))]
+pub(crate) fn volume_of(_path: &Path) -> io::Result<String> {
+    Err(unsupported())
+}
+
+#[cfg(windows)]
+fn result(opts: &IndexOptions<'_>, built: tree::Built, torn: u64, elapsed: Duration) -> ScanResult {
+    use super::{ScanMethod, ScanSummary, ScanWarning, WarningKind};
+
     let mut warnings = Vec::new();
-    if vol.records.torn > 0 {
+    if torn > 0 {
         warnings.push(ScanWarning {
             path: opts.root.to_path_buf(),
             error: format!(
-                "{} index records changed while being read; what they describe is not counted",
-                vol.records.torn
+                "{torn} index records changed while being read; what they describe is not counted"
             ),
             kind: WarningKind::EntryReadFailed,
         });
@@ -68,16 +146,39 @@ pub(crate) fn scan(
         file_count: root.file_count,
         dir_count: root.dir_count,
         skipped_count: warnings.len() as u64,
-        elapsed: started.elapsed(),
+        elapsed,
     };
-    Ok(ScanResult {
+    ScanResult {
         root: opts.root.to_path_buf(),
         entries: built.entries,
         summary,
         warnings,
         largest_files: built.largest_files,
         method: ScanMethod::Index,
-    })
+    }
+}
+
+#[cfg(windows)]
+fn tree_options<'a>(opts: &IndexOptions<'a>, root_rec: usize) -> tree::TreeOptions<'a> {
+    tree::TreeOptions {
+        root: opts.root,
+        root_rec,
+        exclude: opts.exclude,
+        max_depth: opts.max_depth,
+        cancel: opts.cancel,
+    }
+}
+
+/// Read the volume holding the root and scan the root from it.
+#[cfg(windows)]
+pub(crate) fn scan(
+    opts: &IndexOptions<'_>,
+    on_progress: &mut dyn FnMut(u64),
+) -> io::Result<ScanResult> {
+    let started = std::time::Instant::now();
+    let vol = volume::read(opts.root, on_progress, opts.cancel)?;
+    let built = tree::build(&vol.records, &tree_options(opts, vol.root_rec))?;
+    Ok(result(opts, built, vol.records.torn, started.elapsed()))
 }
 
 #[cfg(not(windows))]
@@ -85,8 +186,38 @@ pub(crate) fn scan(
     _opts: &IndexOptions<'_>,
     _on_progress: &mut dyn FnMut(u64),
 ) -> io::Result<ScanResult> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "the volume index is read on Windows only",
+    Err(unsupported())
+}
+
+/// Scan the root from an index read earlier. The root must be on the
+/// index's volume. The scan's duration counts the reading of the volume.
+#[cfg(windows)]
+pub(crate) fn scan_with_index(
+    opts: &IndexOptions<'_>,
+    index: &VolumeIndex,
+) -> io::Result<ScanResult> {
+    let started = std::time::Instant::now();
+    let volume = volume_of(opts.root)?;
+    if !volume.eq_ignore_ascii_case(index.volume()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the root is not on the volume this index was read from",
+        ));
+    }
+    let root_rec = volume::record_of(opts.root)?;
+    let built = tree::build(&index.records, &tree_options(opts, root_rec))?;
+    Ok(result(
+        opts,
+        built,
+        index.records.torn,
+        started.elapsed() + index.read_duration(),
     ))
+}
+
+#[cfg(not(windows))]
+pub(crate) fn scan_with_index(
+    _opts: &IndexOptions<'_>,
+    _index: &VolumeIndex,
+) -> io::Result<ScanResult> {
+    Err(unsupported())
 }

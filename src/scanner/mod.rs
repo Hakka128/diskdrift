@@ -20,6 +20,7 @@ use std::time::Duration;
 pub use aggregate::DirAgg;
 pub use entry::DirEntry;
 pub use largest::{LargeFile, DIR_LARGEST_FILES, DIR_LARGEST_MIN_BYTES, LARGEST_FILES};
+pub use ntfs::VolumeIndex;
 
 /// Environment variable that overrides [`ScanMethodChoice::Auto`]: `walk`
 /// or `index`. Tests set it to `walk` (an elevated test run would otherwise
@@ -143,6 +144,31 @@ pub fn scan_cancellable(
     cancel: &AtomicBool,
 ) -> io::Result<ScanResult> {
     run(opts, on_progress, Some(cancel))
+}
+
+/// Scan `opts.root` from a volume index read earlier, possibly by another
+/// process (see [`VolumeIndex`]); `opts.method` is not consulted. The root
+/// must be on the index's volume. Windows only.
+pub fn scan_with_index(
+    opts: &ScanOptions,
+    index: &VolumeIndex,
+    cancel: Option<&AtomicBool>,
+) -> io::Result<ScanResult> {
+    ntfs::scan_with_index(
+        &ntfs::IndexOptions {
+            root: &opts.root,
+            exclude: opts.exclude.as_deref(),
+            max_depth: opts.max_depth,
+            cancel,
+        },
+        index,
+    )
+}
+
+/// The device path of the volume holding `path` (`\\?\Volume{…}`), as
+/// [`VolumeIndex::volume`] spells it. Windows only.
+pub fn volume_of(path: &std::path::Path) -> io::Result<String> {
+    ntfs::volume_of(path)
 }
 
 /// `Auto` as [`SCAN_METHOD_ENV`] narrows it.
