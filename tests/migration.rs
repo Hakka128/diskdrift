@@ -1,4 +1,4 @@
-//! Migration hardening tests: real v1→v2 upgrade, rerun safety, rollback on
+//! Migration hardening tests: real v1→v3 and v2→v3 upgrades, rerun safety, rollback on
 //! failure, and rejection of newer-schema databases.
 
 use std::path::PathBuf;
@@ -62,9 +62,9 @@ fn old_v1_database_upgrades_and_preserves_data() {
     std::fs::create_dir_all(&data_dir).unwrap();
     create_v1(&data_dir);
 
-    // Opening via the current binary must upgrade v1 → v2.
+    // Opening via the current binary must upgrade v1 → v3.
     let storage = Storage::open(&data_dir).unwrap();
-    assert_eq!(schema_version(storage.connection()).unwrap(), 2);
+    assert_eq!(schema_version(storage.connection()).unwrap(), 3);
 
     // The meta table (v2) exists.
     let tables: Vec<String> = storage
@@ -96,7 +96,7 @@ fn migration_rerun_is_safe() {
     let _ = Storage::open(&data_dir).unwrap();
     let _ = Storage::open(&data_dir).unwrap(); // second open, idempotent
     let storage = Storage::open(&data_dir).unwrap();
-    assert_eq!(schema_version(storage.connection()).unwrap(), 2);
+    assert_eq!(schema_version(storage.connection()).unwrap(), 3);
     assert_eq!(storage.count_snapshots().unwrap(), 1);
 }
 
@@ -155,5 +155,95 @@ fn fresh_database_reaches_latest_version() {
     let td = TempDir::new().unwrap();
     let data_dir = td.path().join("data");
     let storage = Storage::init(&data_dir).unwrap();
-    assert_eq!(schema_version(storage.connection()).unwrap(), 2);
+    assert_eq!(schema_version(storage.connection()).unwrap(), 3);
+}
+
+/// Native-separator child key, matching how the scanner stores paths.
+fn child(parent: &str, name: &str) -> String {
+    std::path::Path::new(parent)
+        .join(name)
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[test]
+fn v2_database_with_shared_paths_is_rebuilt_on_interned_paths() {
+    let td = TempDir::new().unwrap();
+    let data_dir = td.path().join("data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let (a, b, c) = (child("R", "a"), child("R", "b"), child("R", "c"));
+    {
+        // A v2 database: the v1 schema plus the meta table, two snapshots of
+        // root R. Snapshot 2 repeats R, a, b and adds c.
+        let conn = Connection::open(db_path(&data_dir)).unwrap();
+        conn.execute_batch(V1_SQL).unwrap();
+        conn.execute_batch("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);")
+            .unwrap();
+        for (id, created_at) in [(1, 1_700_000_000_000_i64), (2, 1_700_000_060_000)] {
+            conn.execute(
+                "INSERT INTO snapshots \
+                 (id, created_at, root_path, total_size, file_count, dir_count, scan_duration_ms) \
+                 VALUES (?1, ?2, 'R', 0, 0, 0, 1)",
+                rusqlite::params![id, created_at],
+            )
+            .unwrap();
+        }
+        let rows = [
+            (1, "R", 300),
+            (1, a.as_str(), 100),
+            (1, b.as_str(), 200),
+            (2, "R", 1000),
+            (2, a.as_str(), 150),
+            (2, b.as_str(), 200),
+            (2, c.as_str(), 650),
+        ];
+        for (snapshot_id, path, size) in rows {
+            conn.execute(
+                "INSERT INTO entries (snapshot_id, path, size, file_count, dir_count) \
+                 VALUES (?1, ?2, ?3, 1, 0)",
+                rusqlite::params![snapshot_id, path, size],
+            )
+            .unwrap();
+        }
+        conn.pragma_update(None, "user_version", 2).unwrap();
+    }
+
+    let storage = Storage::open(&data_dir).unwrap();
+    assert_eq!(schema_version(storage.connection()).unwrap(), 3);
+
+    // Each distinct path is stored once; per-snapshot row counts are kept.
+    assert_eq!(storage.path_count().unwrap(), 4);
+    assert_eq!(storage.snapshot_entries_count(1).unwrap(), 3);
+    assert_eq!(storage.snapshot_entries_count(2).unwrap(), 4);
+
+    // The old path index went away with the old table.
+    let old_index: i64 = storage
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'idx_entries_path'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(old_index, 0);
+
+    // Every read path returns the migrated data.
+    assert_eq!(storage.get_entry(2, &c).unwrap().unwrap().size, 650);
+    assert!(storage.get_entry(1, &c).unwrap().is_none());
+    let mut kids: Vec<(String, u64)> = storage
+        .get_direct_children(2, "R")
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.path, e.size))
+        .collect();
+    kids.sort();
+    assert_eq!(
+        kids,
+        vec![(a.clone(), 150), (b.clone(), 200), (c.clone(), 650)]
+    );
+    let series = storage.get_history_series("R", &c, 10).unwrap();
+    assert_eq!(
+        series,
+        vec![(1, 1_700_000_000_000, 0), (2, 1_700_000_060_000, 650)]
+    );
 }

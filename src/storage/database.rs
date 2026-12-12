@@ -3,6 +3,11 @@
 //! One connection, WAL journal, `synchronous=NORMAL` (crash-safe; not
 //! power-loss-safe, documented in DESIGN §5), foreign keys enforced, a busy
 //! timeout for the rare concurrent reader, and a migration header when opened.
+//!
+//! Schema (v3): `snapshots` (one row per scan), `paths` (each distinct
+//! directory path once) and `entries` (one row per directory per snapshot,
+//! keyed by `(snapshot_id, path_id)`). Callers only ever see path strings;
+//! the interning is internal to this module.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -74,7 +79,9 @@ impl Storage {
 
     /// Persist one snapshot and all its directory entries atomically: a single
     /// transaction, so a failure rolls back the whole thing and leaves no
-    /// half-snapshot behind.
+    /// half-snapshot behind. Paths are interned: a path seen in any earlier
+    /// snapshot reuses its `paths` row, so a repeat snapshot of the same tree
+    /// adds only small integer rows.
     pub fn save_snapshot(&mut self, input: &NewSnapshot) -> Result<i64> {
         let tx = self
             .conn
@@ -98,14 +105,26 @@ impl Storage {
         let id = tx.last_insert_rowid();
 
         {
-            let mut stmt = tx.prepare(
-                "INSERT INTO entries (snapshot_id, path, size, file_count, dir_count) \
+            let mut find_path = tx.prepare("SELECT id FROM paths WHERE path = ?1")?;
+            let mut insert_path = tx.prepare("INSERT INTO paths (path) VALUES (?1)")?;
+            let mut insert_entry = tx.prepare(
+                "INSERT INTO entries (snapshot_id, path_id, size, file_count, dir_count) \
                  VALUES (?1, ?2, ?3, ?4, ?5)",
             )?;
             for e in &input.entries {
-                stmt.execute(rusqlite::params![
+                let path_id = match find_path
+                    .query_row([&e.path], |r| r.get::<_, i64>(0))
+                    .optional()?
+                {
+                    Some(path_id) => path_id,
+                    None => {
+                        insert_path.execute([&e.path])?;
+                        tx.last_insert_rowid()
+                    }
+                };
+                insert_entry.execute(rusqlite::params![
                     id,
-                    e.path,
+                    path_id,
                     crate::storage::models::u64_to_i64(e.size),
                     crate::storage::models::u64_to_i64(e.file_count),
                     crate::storage::models::u64_to_i64(e.dir_count),
@@ -247,7 +266,8 @@ impl Storage {
         let mut stmt = self.conn.prepare(
             "SELECT s.id, s.created_at, COALESCE(e.size, 0)
              FROM snapshots s
-             LEFT JOIN entries e ON e.snapshot_id = s.id AND e.path = ?2
+             LEFT JOIN entries e ON e.snapshot_id = s.id
+                 AND e.path_id = (SELECT id FROM paths WHERE path = ?2)
              WHERE s.root_path = ?1
              ORDER BY s.id DESC LIMIT ?3",
         )?;
@@ -273,8 +293,9 @@ impl Storage {
         Ok(self
             .conn
             .query_row(
-                "SELECT path, size, file_count, dir_count FROM entries \
-                 WHERE snapshot_id = ?1 AND path = ?2",
+                "SELECT p.path, e.size, e.file_count, e.dir_count \
+                 FROM entries e JOIN paths p ON p.id = e.path_id \
+                 WHERE e.snapshot_id = ?1 AND p.path = ?2",
                 rusqlite::params![snapshot_id, path],
                 EntryRecord::from_row,
             )
@@ -289,8 +310,9 @@ impl Storage {
     pub fn get_direct_children(&self, snapshot_id: i64, path: &str) -> Result<Vec<EntryRecord>> {
         let pattern = subtree_like_pattern(path);
         let mut stmt = self.conn.prepare(
-            "SELECT path, size, file_count, dir_count FROM entries \
-             WHERE snapshot_id = ?1 AND path LIKE ?2 ESCAPE '\\'",
+            "SELECT p.path, e.size, e.file_count, e.dir_count \
+             FROM entries e JOIN paths p ON p.id = e.path_id \
+             WHERE e.snapshot_id = ?1 AND p.path LIKE ?2 ESCAPE '\\'",
         )?;
         let parent = Path::new(path);
         let rows = stmt.query_map(
@@ -317,14 +339,15 @@ impl Storage {
         snapshot_id: i64,
         path: &str,
     ) -> Result<Option<EntryRecord>> {
-        if self.get_entry(snapshot_id, path)?.is_some() {
-            return self.get_entry(snapshot_id, path);
+        if let Some(entry) = self.get_entry(snapshot_id, path)? {
+            return Ok(Some(entry));
         }
         #[cfg(windows)]
         {
             let mut stmt = self.conn.prepare(
-                "SELECT path, size, file_count, dir_count FROM entries \
-                 WHERE snapshot_id = ?1 AND path = ?2 COLLATE NOCASE LIMIT 1",
+                "SELECT p.path, e.size, e.file_count, e.dir_count \
+                 FROM entries e JOIN paths p ON p.id = e.path_id \
+                 WHERE e.snapshot_id = ?1 AND p.path = ?2 COLLATE NOCASE LIMIT 1",
             )?;
             let row = stmt
                 .query_row(rusqlite::params![snapshot_id, path], EntryRecord::from_row)
@@ -346,8 +369,9 @@ impl Storage {
         )?)
     }
 
-    /// Delete snapshots (entries cascade via FK). Single transaction: any
-    /// failure rolls back. Used by `diskdrift prune --apply`.
+    /// Delete snapshots (entries cascade via FK), then drop paths no remaining
+    /// snapshot uses. Single transaction: any failure rolls back. Used by
+    /// `diskdrift prune --apply`.
     pub fn delete_snapshots(&mut self, ids: &[i64]) -> Result<i64> {
         if ids.is_empty() {
             return Ok(0);
@@ -359,8 +383,16 @@ impl Storage {
         for id in ids {
             deleted += tx.execute("DELETE FROM snapshots WHERE id = ?1", [*id])? as i64;
         }
+        delete_orphan_paths(&tx)?;
         tx.commit()?;
         Ok(deleted)
+    }
+
+    /// Number of distinct paths stored (shared by all snapshots).
+    pub fn path_count(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .query_row("SELECT COUNT(*) FROM paths", [], |r| r.get(0))?)
     }
 
     /// Access to the raw connection — used by integration tests to inject
@@ -370,11 +402,23 @@ impl Storage {
     }
 
     /// Compact the database file with `VACUUM` (removes free pages created by
-    /// deletes; needs roughly one copy of the DB as temporary space).
+    /// deletes; needs roughly one copy of the DB as temporary space). Paths no
+    /// snapshot uses (e.g. after snapshots were deleted outside `prune`) are
+    /// dropped first.
     pub fn vacuum(&mut self) -> Result<()> {
+        delete_orphan_paths(&self.conn)?;
         self.conn.execute_batch("VACUUM")?;
         Ok(())
     }
+}
+
+/// Remove `paths` rows that no `entries` row references. One pass over
+/// `entries`: SQLite builds the `NOT IN` set once.
+fn delete_orphan_paths(conn: &Connection) -> rusqlite::Result<usize> {
+    conn.execute(
+        "DELETE FROM paths WHERE id NOT IN (SELECT path_id FROM entries)",
+        [],
+    )
 }
 
 fn configure(conn: &Connection) -> Result<()> {

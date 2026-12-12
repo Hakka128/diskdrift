@@ -27,10 +27,10 @@ fn init_creates_an_empty_migrated_database() {
 
     assert!(storage.database_path().exists());
     assert_eq!(storage.count_snapshots().unwrap(), 0);
-    // schema is at the latest migration (v2 adds the meta table)
+    // schema is at the latest migration (v3 interns paths)
     let conn = storage.connection();
-    assert_eq!(migrations::schema_version(conn).unwrap(), 2);
-    // both tables + index exist
+    assert_eq!(migrations::schema_version(conn).unwrap(), 3);
+    // all three data tables exist, and the v1 per-row path index is gone
     let tables: Vec<String> = conn
         .prepare("SELECT name FROM sqlite_master WHERE type IN ('table','index') ORDER BY name")
         .unwrap()
@@ -40,7 +40,8 @@ fn init_creates_an_empty_migrated_database() {
         .collect();
     assert!(tables.contains(&"snapshots".to_string()));
     assert!(tables.contains(&"entries".to_string()));
-    assert!(tables.contains(&"idx_entries_path".to_string()));
+    assert!(tables.contains(&"paths".to_string()));
+    assert!(!tables.contains(&"idx_entries_path".to_string()));
 }
 
 #[test]
@@ -116,8 +117,9 @@ fn entries_match_the_scan_exactly() {
     let conn = storage.connection();
     let mut stmt = conn
         .prepare(
-            "SELECT path, size, file_count, dir_count FROM entries \
-                  WHERE snapshot_id=?1 AND path LIKE '%d1'",
+            "SELECT p.path, e.size, e.file_count, e.dir_count \
+             FROM entries e JOIN paths p ON p.id = e.path_id \
+             WHERE e.snapshot_id=?1 AND p.path LIKE '%d1'",
         )
         .unwrap();
     let row = stmt
@@ -229,6 +231,84 @@ fn multiple_snapshots_are_independent() {
     );
     // first snapshot's entries untouched
     assert_eq!(storage.snapshot_entries_count(id1).unwrap(), 1);
+}
+
+// ─── path interning ───────────────────────────────────────────────────────
+
+#[test]
+fn repeated_snapshots_share_path_rows() {
+    let td = TempDir::new().unwrap();
+    let root = td.path().join("tree");
+    std::fs::create_dir_all(root.join("a").join("deep")).unwrap();
+    std::fs::create_dir_all(root.join("b")).unwrap();
+    std::fs::write(root.join("a").join("f.txt"), vec![1u8; 10]).unwrap();
+
+    let data_dir = td.path().join("data");
+    let mut service = SnapshotService::new(data_dir.clone()).unwrap();
+    let first = snapshot_fixture(&mut service, &root);
+    let storage = Storage::open(&data_dir).unwrap();
+    let dirs = storage.snapshot_entries_count(first).unwrap();
+    assert_eq!(dirs, 4, "root, a, a/deep, b");
+    assert_eq!(storage.path_count().unwrap(), dirs);
+    drop(storage);
+
+    // Same tree again: no new path rows. A new directory adds exactly one.
+    let second = snapshot_fixture(&mut service, &root);
+    std::fs::create_dir_all(root.join("c")).unwrap();
+    let third = snapshot_fixture(&mut service, &root);
+    let storage = Storage::open(&data_dir).unwrap();
+    assert_eq!(storage.snapshot_entries_count(second).unwrap(), dirs);
+    assert_eq!(storage.snapshot_entries_count(third).unwrap(), dirs + 1);
+    assert_eq!(storage.path_count().unwrap(), dirs + 1);
+}
+
+#[test]
+fn deleting_snapshots_drops_only_paths_nobody_uses() {
+    let td = TempDir::new().unwrap();
+    let data_dir = td.path().join("data");
+    let mut storage = Storage::init(&data_dir).unwrap();
+
+    // Snapshot A has dir0, dir1; snapshot B has dir0..dir2.
+    let a = storage
+        .save_snapshot(&dummy_snapshot(&data_dir, 2))
+        .unwrap();
+    let mut wider = dummy_snapshot(&data_dir, 3);
+    wider.entries.remove(0); // B: dir1, dir2
+    let b = storage.save_snapshot(&wider).unwrap();
+    assert_eq!(storage.path_count().unwrap(), 3);
+
+    // Removing A leaves dir0 unused (dropped) and dir1 shared (kept).
+    assert_eq!(storage.delete_snapshots(&[a]).unwrap(), 1);
+    let paths: Vec<String> = storage
+        .connection()
+        .prepare("SELECT path FROM paths ORDER BY path")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    assert_eq!(paths, vec!["dir1".to_string(), "dir2".to_string()]);
+    assert_eq!(storage.get_entry(b, "dir1").unwrap().unwrap().size, 1_001);
+}
+
+#[test]
+fn compact_drops_paths_left_by_raw_deletes() {
+    let td = TempDir::new().unwrap();
+    let data_dir = td.path().join("data");
+    let mut storage = Storage::init(&data_dir).unwrap();
+    let id = storage
+        .save_snapshot(&dummy_snapshot(&data_dir, 2))
+        .unwrap();
+
+    // A delete outside `prune` cascades entries but leaves the paths behind.
+    storage
+        .connection()
+        .execute("DELETE FROM snapshots WHERE id = ?1", [id])
+        .unwrap();
+    assert_eq!(storage.path_count().unwrap(), 2);
+
+    storage.vacuum().unwrap();
+    assert_eq!(storage.path_count().unwrap(), 0);
 }
 
 // ─── damage / unwritable databases ────────────────────────────────────────

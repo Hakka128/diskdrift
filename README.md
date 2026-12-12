@@ -81,8 +81,8 @@ Sep 09 → Sep 09
 
 `du` shows what's *big right now*. It has no memory, so it cannot tell you
 that 17 GB quietly appeared in `~/.docker` over two weeks. DiskDrift records
-**directory-level sizes over time** (a few KB per snapshot in a local SQLite
-file) and answers the questions people actually ask:
+**directory-level sizes over time** (in a local SQLite file; each path is
+stored once, and a repeat snapshot costs about 17 bytes per directory) and answers the questions people actually ask:
 
 - `diskdrift diff` — "between two moments, which top-level directories changed?"
 - `diskdrift inspect <dir>` — "inside *that* block, which child grew?"
@@ -133,7 +133,8 @@ Filesystem → Scanner → SnapshotService → SQLite (directory-level only)
 ```
 
 - Scans everything, but **stores only directory aggregates**
-  (`path, size, file_count, dir_count, skipped`) — never a row per file.
+  (`size, file_count, dir_count` per directory) — never a row per file.
+  Each distinct directory path is stored once and shared by every snapshot.
 - Each snapshot write is **one transaction** (no half-snapshots).
 - Symlinks are never followed; Unix filesystems (`dev()`) are not crossed.
 - Permission-denied / vanished entries become `skipped`, never fatal.
@@ -172,6 +173,11 @@ Measured on one reference machine (Windows 11, NTFS, Ryzen 7 9800X3D, NVMe,
 `--release`): a 1,000,000-file synthetic tree scans in **~1.3 s**, two
 snapshot writes ~0.5 s, and the resulting database is **~0.5 MB** because only
 directory aggregates are stored.
+
+Database size grows with the number of **directories**, not files. On a real
+home folder on the same machine (~320,000 directories, 286 GB), the first
+snapshot takes **~79 MB** (mostly the path list) and each later snapshot adds
+**~5.5 MB**.
 
 Results vary significantly by filesystem, hardware, cache state, antivirus,
 directory layout, and OS — see [`BENCHMARKS.md`](BENCHMARKS.md) for the full

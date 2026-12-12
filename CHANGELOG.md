@@ -6,7 +6,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-No unreleased changes yet.
+### Changed
+
+- Storage schema v3 interns directory paths: each distinct path is stored once
+  in a new `paths` table instead of in every row of every snapshot. On a real
+  ~320k-directory home folder, each snapshot after the first now adds ~5.5 MB
+  instead of ~114 MB, and the first snapshot drops from ~114 MB to ~79 MB.
+  Repeat snapshots also write faster (~1.7 s → ~0.5 s). Command output is
+  unchanged.
+- `prune --apply` and `compact` also delete paths that no remaining snapshot
+  uses.
+
+### Upgrading
+
+- A 0.1.0 database is converted automatically the first time a new version
+  opens it (about 1.5 s for 230 MB). The file grows during the conversion. Run
+  `diskdrift compact` once afterwards to shrink it.
 
 ## [0.1.0] — 2026-09-?? (Release Candidate)
 

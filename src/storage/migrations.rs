@@ -45,6 +45,37 @@ const MIGRATIONS: &[&str] = &[
         value TEXT NOT NULL\
     );\
     ",
+    // v3 — intern directory paths. v1 stored the full path text in every
+    // `entries` row, and the PK autoindex and `idx_entries_path` each kept
+    // another copy, so a snapshot of a ~300k-directory home folder cost
+    // ~114 MB. Each distinct path now lives once in `paths`, and an entry is
+    // a few integers. `entries` becomes WITHOUT ROWID: its PK is the only key
+    // it needs. `path_id` has no FOREIGN KEY on purpose: enforcing one would
+    // need an index on `entries(path_id)` (more bytes per row), and paths
+    // left unused by deleted snapshots are removed explicitly by `Storage`.
+    // Existing rows are carried over unchanged. The dropped table's pages
+    // stay as free space until `diskdrift compact`.
+    "\
+    CREATE TABLE paths (\
+        id INTEGER PRIMARY KEY,\
+        path TEXT NOT NULL UNIQUE\
+    );\
+    INSERT INTO paths (path) SELECT DISTINCT path FROM entries ORDER BY path;\
+    CREATE TABLE entries_v3 (\
+        snapshot_id INTEGER NOT NULL,\
+        path_id INTEGER NOT NULL,\
+        size INTEGER NOT NULL,\
+        file_count INTEGER NOT NULL,\
+        dir_count INTEGER NOT NULL,\
+        PRIMARY KEY (snapshot_id, path_id),\
+        FOREIGN KEY (snapshot_id) REFERENCES snapshots(id) ON DELETE CASCADE\
+    ) WITHOUT ROWID;\
+    INSERT INTO entries_v3 (snapshot_id, path_id, size, file_count, dir_count) \
+        SELECT e.snapshot_id, p.id, e.size, e.file_count, e.dir_count \
+        FROM entries e JOIN paths p ON p.path = e.path;\
+    DROP TABLE entries;\
+    ALTER TABLE entries_v3 RENAME TO entries;\
+    ",
 ];
 
 /// Latest schema version this binary understands.
