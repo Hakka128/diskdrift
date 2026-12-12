@@ -106,6 +106,49 @@ impl EntryRecord {
     }
 }
 
+/// Size and free space of the volume that holds a snapshot's root.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VolumeSpace {
+    pub total: u64,
+    pub free: u64,
+}
+
+/// One of the largest files of a snapshot, to insert.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LargeFileToWrite {
+    /// The containing directory, in the same spelling as its `entries` row.
+    pub dir: String,
+    /// The file's own name.
+    pub name: String,
+    pub size: u64,
+    /// Unix epoch milliseconds (UTC), when the file system reported it.
+    pub modified_at_ms: Option<i64>,
+}
+
+/// One of the largest files of a snapshot, read back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LargeFileRecord {
+    pub dir: String,
+    pub name: String,
+    pub size: u64,
+    pub modified_at_ms: Option<i64>,
+}
+
+/// The volume of a root as one snapshot found it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VolumePoint {
+    pub snapshot_id: i64,
+    pub created_at_ms: i64,
+    pub space: VolumeSpace,
+}
+
+/// What a snapshot records besides its directory entries (schema v4).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SnapshotExtras {
+    pub volume: Option<VolumeSpace>,
+    pub large_files: Vec<LargeFileToWrite>,
+}
+
 /// Full payload for `Storage::save_snapshot`.
 #[derive(Debug, Clone)]
 pub struct NewSnapshot {

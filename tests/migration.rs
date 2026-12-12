@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use diskdrift::config;
-use diskdrift::storage::migrations::schema_version;
+use diskdrift::storage::migrations::{latest_version, schema_version};
 use diskdrift::storage::Storage;
 use rusqlite::Connection;
 use tempfile::TempDir;
@@ -64,7 +64,10 @@ fn old_v1_database_upgrades_and_preserves_data() {
 
     // Opening via the current binary must upgrade v1 → v3.
     let storage = Storage::open(&data_dir).unwrap();
-    assert_eq!(schema_version(storage.connection()).unwrap(), 3);
+    assert_eq!(
+        schema_version(storage.connection()).unwrap(),
+        latest_version()
+    );
 
     // The meta table (v2) exists.
     let tables: Vec<String> = storage
@@ -96,7 +99,10 @@ fn migration_rerun_is_safe() {
     let _ = Storage::open(&data_dir).unwrap();
     let _ = Storage::open(&data_dir).unwrap(); // second open, idempotent
     let storage = Storage::open(&data_dir).unwrap();
-    assert_eq!(schema_version(storage.connection()).unwrap(), 3);
+    assert_eq!(
+        schema_version(storage.connection()).unwrap(),
+        latest_version()
+    );
     assert_eq!(storage.count_snapshots().unwrap(), 1);
 }
 
@@ -195,7 +201,10 @@ fn processes_opening_an_old_database_at_once_both_succeed() {
         opener.join().unwrap().expect("both openers succeed");
     }
     let storage = Storage::open(&data_dir).unwrap();
-    assert_eq!(schema_version(storage.connection()).unwrap(), 3);
+    assert_eq!(
+        schema_version(storage.connection()).unwrap(),
+        latest_version()
+    );
     assert_eq!(storage.count_snapshots().unwrap(), 1);
     assert_eq!(storage.get_entry(1, "R").unwrap().unwrap().size, 5);
 }
@@ -205,7 +214,70 @@ fn fresh_database_reaches_latest_version() {
     let td = TempDir::new().unwrap();
     let data_dir = td.path().join("data");
     let storage = Storage::init(&data_dir).unwrap();
-    assert_eq!(schema_version(storage.connection()).unwrap(), 3);
+    assert_eq!(latest_version(), 4);
+    assert_eq!(
+        schema_version(storage.connection()).unwrap(),
+        latest_version()
+    );
+}
+
+#[test]
+fn upgraded_snapshots_have_no_volume_or_files_and_new_ones_do() {
+    use diskdrift::storage::models::{
+        EntryToWrite, LargeFileToWrite, NewSnapshot, SnapshotExtras, VolumeSpace,
+    };
+    let td = TempDir::new().unwrap();
+    let data_dir = td.path().join("data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    create_v1(&data_dir);
+
+    let mut storage = Storage::open(&data_dir).unwrap();
+    assert!(storage.volume_series("R", 10).unwrap().is_empty());
+    assert!(storage.largest_files(1, "R", 10).unwrap().is_empty());
+
+    let id = storage
+        .save_snapshot_with(
+            &NewSnapshot {
+                created_at_ms: 1_700_000_100_000,
+                root_path: "R".into(),
+                total_size: 10,
+                file_count: 1,
+                dir_count: 0,
+                scan_duration_ms: 1,
+                skipped_count: 0,
+                entries: vec![EntryToWrite {
+                    path: "R".into(),
+                    size: 10,
+                    file_count: 1,
+                    dir_count: 0,
+                }],
+            },
+            &SnapshotExtras {
+                volume: Some(VolumeSpace {
+                    total: 1000,
+                    free: 400,
+                }),
+                large_files: vec![LargeFileToWrite {
+                    dir: "R".into(),
+                    name: "big.bin".into(),
+                    size: 10,
+                    modified_at_ms: None,
+                }],
+            },
+        )
+        .unwrap();
+    let series = storage.volume_series("R", 10).unwrap();
+    assert_eq!(
+        series.len(),
+        1,
+        "the upgraded snapshot has no volume figures"
+    );
+    assert_eq!(series[0].snapshot_id, id);
+    assert_eq!(series[0].space.free, 400);
+    assert_eq!(
+        storage.largest_files(id, "R", 10).unwrap()[0].name,
+        "big.bin"
+    );
 }
 
 /// Native-separator child key, matching how the scanner stores paths.
@@ -259,7 +331,10 @@ fn v2_database_with_shared_paths_is_rebuilt_on_interned_paths() {
     }
 
     let storage = Storage::open(&data_dir).unwrap();
-    assert_eq!(schema_version(storage.connection()).unwrap(), 3);
+    assert_eq!(
+        schema_version(storage.connection()).unwrap(),
+        latest_version()
+    );
 
     // Each distinct path is stored once; per-snapshot row counts are kept.
     assert_eq!(storage.path_count().unwrap(), 4);

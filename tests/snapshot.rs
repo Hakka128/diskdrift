@@ -27,10 +27,14 @@ fn init_creates_an_empty_migrated_database() {
 
     assert!(storage.database_path().exists());
     assert_eq!(storage.count_snapshots().unwrap(), 0);
-    // schema is at the latest migration (v3 interns paths)
+    // schema is at the latest migration (v3 interns paths, v4 adds the
+    // volume figures and the largest files)
     let conn = storage.connection();
-    assert_eq!(migrations::schema_version(conn).unwrap(), 3);
-    // all three data tables exist, and the v1 per-row path index is gone
+    assert_eq!(
+        migrations::schema_version(conn).unwrap(),
+        migrations::latest_version()
+    );
+    // all four data tables exist, and the v1 per-row path index is gone
     let tables: Vec<String> = conn
         .prepare("SELECT name FROM sqlite_master WHERE type IN ('table','index') ORDER BY name")
         .unwrap()
@@ -41,6 +45,7 @@ fn init_creates_an_empty_migrated_database() {
     assert!(tables.contains(&"snapshots".to_string()));
     assert!(tables.contains(&"entries".to_string()));
     assert!(tables.contains(&"paths".to_string()));
+    assert!(tables.contains(&"large_files".to_string()));
     assert!(!tables.contains(&"idx_entries_path".to_string()));
 }
 

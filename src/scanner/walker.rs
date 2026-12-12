@@ -20,6 +20,7 @@ use crate::pathutil::is_under;
 
 use super::aggregate::DirAgg;
 use super::entry::DirEntry;
+use super::largest::{LargeFile, TopFiles, LARGEST_FILES};
 use super::{ScanResult, ScanSummary, ScanWarning, WarningKind};
 
 /// Configuration for one walk. The root must already be absolute & canonical
@@ -87,6 +88,7 @@ pub(crate) fn run(
 
     let mut entries: Vec<DirEntry> = Vec::new();
     let mut warnings: Vec<ScanWarning> = Vec::new();
+    let mut largest = TopFiles::new(LARGEST_FILES);
     let mut visited: u64 = 0;
 
     loop {
@@ -160,7 +162,15 @@ pub(crate) fn run(
                 if !ft.is_dir() {
                     // Regular or special file (fifo/socket/device): count once.
                     let top = stack.last_mut().expect("root frame is always alive");
-                    top.agg.add_file(md.len());
+                    let size = md.len();
+                    top.agg.add_file(size);
+                    let dir = &top.path;
+                    largest.offer(size, || LargeFile {
+                        dir: dir.clone(),
+                        name: entry.file_name().to_string_lossy().into_owned(),
+                        size,
+                        modified_at_ms: modified_ms(&md),
+                    });
                     continue;
                 }
 
@@ -229,7 +239,18 @@ pub(crate) fn run(
         entries,
         summary,
         warnings,
+        largest_files: largest.into_sorted(),
     })
+}
+
+/// Modification time as Unix epoch milliseconds, when available.
+fn modified_ms(md: &fs::Metadata) -> Option<i64> {
+    let since_epoch = md
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    i64::try_from(since_epoch.as_millis()).ok()
 }
 
 /// Count a policy-excluded directory in the current top frame (1 dir, no data),

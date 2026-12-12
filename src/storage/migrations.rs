@@ -76,6 +76,25 @@ const MIGRATIONS: &[&str] = &[
     DROP TABLE entries;\
     ALTER TABLE entries_v3 RENAME TO entries;\
     ",
+    // v4 — what "how full is the disk" and "which files are biggest" need.
+    // `snapshots` records the size and free space of the volume holding the
+    // root at scan time (NULL when unknown, as in every older snapshot).
+    // `large_files` keeps only the largest files of a snapshot (a few hundred
+    // rows, not one per file): the containing directory is a `paths` row, the
+    // name is the file's own. Rows go with their snapshot (FK cascade).
+    "\
+    ALTER TABLE snapshots ADD COLUMN volume_total INTEGER;\
+    ALTER TABLE snapshots ADD COLUMN volume_free INTEGER;\
+    CREATE TABLE large_files (\
+        snapshot_id INTEGER NOT NULL,\
+        dir_id INTEGER NOT NULL,\
+        name TEXT NOT NULL,\
+        size INTEGER NOT NULL,\
+        modified_at INTEGER,\
+        PRIMARY KEY (snapshot_id, dir_id, name),\
+        FOREIGN KEY (snapshot_id) REFERENCES snapshots(id) ON DELETE CASCADE\
+    ) WITHOUT ROWID;\
+    ",
 ];
 
 /// Latest schema version this binary understands.
