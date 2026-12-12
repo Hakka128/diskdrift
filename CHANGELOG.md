@@ -8,6 +8,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Desktop app: a 磁盘 (drives) page, first in the sidebar. It lists every
+  local and removable drive with its size and free space, leads with the one
+  that will be full soonest (a free-space line over 7, 30 or 90 days and the
+  day it runs out at that rate), splits it into tracked directories, the rest
+  and free space, and lists the tracked directories on each drive. Drives a
+  tracked directory lives on that are not connected show what their last
+  snapshot found.
+- Library: `volume::list` (the computer's local and removable drives) and
+  `volume::drive_of`.
 - Each snapshot also records the size and free space of the volume holding
   its root (Windows; elsewhere nothing is recorded yet) and its 200 largest
   files (directory, name, size, modification time). Scanning is no slower:

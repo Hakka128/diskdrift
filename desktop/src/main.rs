@@ -10,6 +10,7 @@
 mod auto;
 mod choice;
 mod drill;
+mod drives;
 mod lock;
 mod messages;
 mod overview;
@@ -171,6 +172,19 @@ fn choice_of(since: &str, pair: Option<(i64, i64)>) -> LibResult<choice::Choice>
         window: since::parse(since)?,
         pair,
     })
+}
+
+/// Everything the drive overview page shows: the drives connected now, any
+/// drive a tracked directory lives on, and how fast each is filling up over
+/// the last `window_days`.
+#[tauri::command(async)]
+fn drives(window_days: u32) -> Result<drives::DrivesPage, String> {
+    let build = || -> LibResult<drives::DrivesPage> {
+        let data_dir = data_dir()?;
+        let volumes = diskdrift::volume::list();
+        drives::build(&data_dir, &volumes, window_days.clamp(1, 3650), now_ms())
+    };
+    build().map_err(|e| messages::describe(&e))
 }
 
 /// Everything the Overview page shows.
@@ -599,6 +613,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            drives,
             overview,
             inspect,
             open_folder,

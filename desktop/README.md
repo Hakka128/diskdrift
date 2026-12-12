@@ -14,6 +14,13 @@ anything that is not local.
 
 ## What works
 
+- **Drives**: every local and removable drive with its size and free space;
+  for the one filling up fastest, a free-space line over 7 / 30 / 90 days and
+  when it will be full at that rate (`src/drives.rs`, from the volume figures
+  each snapshot records); the tracked directories on each drive; drives a
+  tracked directory lives on that are not connected, with what their last
+  snapshot found. Network drives are left out, as a disconnected one can
+  hang the query.
 - **Overview**: pick a tracked root and a range (24 hours / 7 days / 30 days,
   or two snapshots picked by hand) and see the total change, the change each
   snapshot brought, and the directories that grew and shrank.
