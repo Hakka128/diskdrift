@@ -37,7 +37,11 @@ const state = {
   scan: null, // { path, visited, cancelling } while a snapshot is running
   expanded: { grew: false, shrank: false },
   // First run (no snapshots yet). `welcome` is null while the app proper shows.
-  welcome: null, // 'hello' | 'fast' | 'pick' | 'scan' | 'done'
+  welcome: null, // 'hello' | 'update' | 'fast' | 'pick' | 'scan' | 'done' | 'auto'
+  // Which guide is showing: the first run ('first'), or, once after an
+  // update, the new settings that apply ('upgrade', pages in guidePages).
+  guide: null,
+  guidePages: [],
   // Whether the first run has the fast-scan page (not set up yet, and
   // possible here); null until known.
   fastStep: null,
@@ -204,9 +208,13 @@ async function load({ quiet = false } = {}) {
       state.root = data.current.root;
       remember(STORE_ROOT, state.root);
       // Snapshots appeared while the first-run screen was waiting (the CLI).
-      if (['hello', 'fast', 'pick'].includes(state.welcome)) state.welcome = null;
+      if (state.guide === 'first' && ['hello', 'fast', 'pick'].includes(state.welcome)) {
+        state.welcome = null;
+        state.guide = null;
+      }
     } else if (state.welcome === null) {
       state.welcome = 'hello';
+      state.guide = 'first';
     }
   } catch (err) {
     if (seq !== state.loadSeq) return;
@@ -237,7 +245,7 @@ async function pickFolder(startDir) {
 
 async function startSnapshot(path) {
   if (state.scan || !path) return;
-  const firstRun = state.welcome !== null;
+  const firstRun = state.guide === 'first';
   state.scan = { path, visited: 0, cancelling: false };
   state.welcomeError = null;
   if (firstRun) state.welcome = 'scan';
@@ -364,14 +372,23 @@ function render() {
  */
 function renderWelcome() {
   const step = state.welcome;
-  for (const page of ['hello', 'fast', 'pick', 'scan', 'done']) {
+  for (const page of ['hello', 'update', 'fast', 'pick', 'scan']) {
     $(`welcome-${page}`).hidden = step !== page;
   }
+  // The last page asks about daily snapshots; after an update it comes
+  // without the first snapshot's line.
+  $('welcome-done').hidden = step !== 'done' && step !== 'auto';
+  document.querySelector('#welcome-done .done-strip').hidden = step === 'auto';
   if (step === 'hello') ensureFastStep();
 
-  // "Step n of N": the fast-scan page counts only when it is shown.
-  const total = state.fastStep ? 3 : 2;
-  const number = { fast: 1, pick: state.fastStep ? 2 : 1, done: total };
+  // "Step n of N", counting only the pages this guide shows.
+  const pages = guidePages();
+  const total = pages.length;
+  const number = {
+    fast: pages.indexOf('fast') + 1,
+    pick: pages.indexOf('pick') + 1,
+    done: pages.indexOf(state.guide === 'upgrade' ? 'auto' : 'done') + 1,
+  };
   for (const holder of document.querySelectorAll('.onboard-steps')) {
     const n = number[holder.dataset.step];
     const bars = Array.from({ length: total }, (_, i) => el('i', { class: i < n ? 'is-on' : '' }));
@@ -398,7 +415,7 @@ function renderWelcome() {
   }
   if (step === 'pick') ensureWelcomeOptions();
   // The "every day" switch on the last page needs to know what the system has.
-  if (step === 'done' && !auto.state && !auto.error) loadAutoState();
+  if ((step === 'done' || step === 'auto') && !auto.state && !auto.error) loadAutoState();
   if (step === 'done' && state.firstReport) {
     const report = state.firstReport;
     $('welcome-done-facts').replaceChildren(
@@ -422,11 +439,83 @@ async function ensureFastStep() {
   return state.fastStep;
 }
 
-/** Move the first run to another page. */
+/** Move the guide to another page. */
 function goWelcome(step) {
   state.welcome = step;
   state.welcomeError = null;
   render();
+}
+
+/** The pages with a step number in the guide showing. */
+function guidePages() {
+  if (state.guide === 'upgrade') return state.guidePages;
+  return [...(state.fastStep ? ['fast'] : []), 'pick', 'done'];
+}
+
+/** The page after `from`; null when the guide is over. */
+function nextPage(from) {
+  if (state.guide === 'upgrade') return state.guidePages[state.guidePages.indexOf(from) + 1] || null;
+  if (from === 'hello') return state.fastStep ? 'fast' : 'pick';
+  if (from === 'fast') return 'pick';
+  return null;
+}
+
+function previousPage(from) {
+  if (state.guide === 'upgrade') {
+    const at = state.guidePages.indexOf(from);
+    return at > 0 ? state.guidePages[at - 1] : 'update';
+  }
+  if (from === 'fast') return 'hello';
+  return state.fastStep ? 'fast' : 'hello';
+}
+
+function goNext(from) {
+  const next = nextPage(from);
+  if (next) goWelcome(next);
+  else finishGuide();
+}
+
+/** The guide is over (or skipped): the app, and the guide not again. */
+function finishGuide() {
+  state.welcome = null;
+  state.guide = null;
+  state.firstReport = null;
+  tauri.core.invoke('mark_guide_seen').catch(() => {});
+  showView('overview');
+  render();
+}
+
+/**
+ * Once, for someone who used an older version: the new settings that apply
+ * here (fast scans not set up, daily snapshots off), one page each. True
+ * when it shows.
+ */
+async function maybeShowUpgradeGuide() {
+  if (state.welcome !== null || !state.data || !state.data.current) return false;
+  let seen = true;
+  try {
+    seen = await tauri.core.invoke('guide_seen');
+  } catch {
+    return false;
+  }
+  if (seen) return false;
+  const fast = await ensureFastStep();
+  let dailyOff = false;
+  try {
+    const known = await tauri.core.invoke('auto_state');
+    auto.state = known;
+    dailyOff = known.supported && !known.active;
+  } catch {
+    // Not offered, then.
+  }
+  state.guidePages = [fast ? 'fast' : null, dailyOff ? 'auto' : null].filter(Boolean);
+  if (!state.guidePages.length) {
+    tauri.core.invoke('mark_guide_seen').catch(() => {});
+    return false;
+  }
+  state.guide = 'upgrade';
+  goWelcome('update');
+  return true;
 }
 
 /**
@@ -1133,26 +1222,22 @@ function init() {
   $('snapshot-cancel').addEventListener('click', cancelSnapshot);
 
   $('welcome-begin').addEventListener('click', async () => {
-    goWelcome((await ensureFastStep()) ? 'fast' : 'pick');
+    await ensureFastStep();
+    goNext('hello');
   });
-  $('welcome-fast-back').addEventListener('click', () => goWelcome('hello'));
-  $('welcome-fast-skip').addEventListener('click', () => goWelcome('pick'));
+  $('welcome-update-go').addEventListener('click', () => goNext('update'));
+  $('welcome-update-skip').addEventListener('click', finishGuide);
+  $('welcome-fast-back').addEventListener('click', () => goWelcome(previousPage('fast')));
+  $('welcome-fast-skip').addEventListener('click', () => goNext('fast'));
   $('welcome-fast-on').addEventListener('click', async () => {
     const worked = await setUpFastScan(render);
-    if (worked && state.welcome === 'fast') goWelcome('pick');
+    if (worked && state.welcome === 'fast') goNext('fast');
     else render();
   });
-  $('welcome-pick-back').addEventListener('click', () => {
-    goWelcome(state.fastStep ? 'fast' : 'hello');
-  });
+  $('welcome-pick-back').addEventListener('click', () => goWelcome(previousPage('pick')));
   $('welcome-start').addEventListener('click', startFirstSnapshot);
   $('welcome-cancel').addEventListener('click', cancelSnapshot);
-  $('welcome-enter').addEventListener('click', () => {
-    state.welcome = null;
-    state.firstReport = null;
-    showView('overview');
-    render();
-  });
+  $('welcome-enter').addEventListener('click', finishGuide);
 
   for (const kind of ['grew', 'shrank']) {
     $(`${kind}-more`).addEventListener('click', () => {
@@ -1177,6 +1262,8 @@ function init() {
   });
 
   playSplash();
-  load().then(checkFastHint);
+  load().then(async () => {
+    if (!(await maybeShowUpgradeGuide())) checkFastHint();
+  });
 }
 

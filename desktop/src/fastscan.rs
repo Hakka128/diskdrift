@@ -158,6 +158,15 @@ pub fn read_ok(done: &str) -> BTreeSet<char> {
         .collect()
 }
 
+/// The data directory the helper was set up with, from the task's
+/// arguments: it looks for requests there, whatever data directory the app
+/// uses now.
+pub fn helper_data_dir(arguments: &str) -> Option<PathBuf> {
+    let words = crate::scheduler::argument_words(arguments);
+    let at = words.iter().position(|word| word == DATA_DIR_ARGUMENT)?;
+    words.get(at + 1).map(PathBuf::from)
+}
+
 /// The task: no trigger, runs `helper` with the highest rights the user
 /// has, and only the user's account may run it, which it may not change.
 pub fn task_xml(helper: &Path, data_dir: &Path, user_sid: &str) -> String {
@@ -672,6 +681,11 @@ mod imp {
     }
 
     fn task_command() -> Option<String> {
+        task_action().map(|(command, _)| command)
+    }
+
+    /// The task's command and arguments, as registered.
+    fn task_action() -> Option<(String, String)> {
         let output = system_tool(
             "schtasks.exe",
             &[
@@ -686,7 +700,9 @@ mod imp {
             return None;
         }
         let xml = crate::scheduler::decode_output(&output.stdout);
-        crate::scheduler::element(&xml, "Command").map(crate::scheduler::xml_unescape)
+        let field =
+            |name| crate::scheduler::element(&xml, name).map(crate::scheduler::xml_unescape);
+        Some((field("Command")?, field("Arguments").unwrap_or_default()))
     }
 
     pub fn setup_state() -> Setup {
@@ -899,7 +915,11 @@ mod imp {
         cancel: &AtomicBool,
     ) -> io::Result<Vec<(char, VolumeIndex)>> {
         let index = helper_dir()?.join(INDEX_DIR);
-        let requests = request_dir(data_dir);
+        // Where the helper looks: the data directory it was set up with.
+        let requests = task_action()
+            .and_then(|(_, arguments)| helper_data_dir(&arguments))
+            .map(|dir| request_dir(&dir))
+            .unwrap_or_else(|| request_dir(data_dir));
         fs::create_dir_all(&requests)?;
         remove_requests(&requests);
         let nonce = format!(
@@ -1029,6 +1049,16 @@ mod tests {
             "<Arguments>--fast-scan-helper --data-dir &quot;C:\\Users\\林\\AppData\\Roaming\\diskdrift&quot;</Arguments>"
         ));
         assert!(crate::scheduler::element(&xml, "Description").is_some());
+    }
+
+    #[test]
+    fn the_helper_s_data_directory_comes_from_the_task() {
+        let data = Path::new(r"C:\Users\林\AppData\Roaming\diskdrift");
+        let xml = task_xml(Path::new(r"C:\x\h.exe"), data, "S-1-5-21-1");
+        let arguments =
+            crate::scheduler::xml_unescape(crate::scheduler::element(&xml, "Arguments").unwrap());
+        assert_eq!(helper_data_dir(&arguments).as_deref(), Some(data));
+        assert_eq!(helper_data_dir("--fast-scan-helper"), None);
     }
 
     #[test]

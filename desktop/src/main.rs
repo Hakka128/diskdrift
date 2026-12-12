@@ -711,6 +711,25 @@ async fn set_up_fast_scan() -> Result<fastscan::FastScanState, String> {
     }
 }
 
+/// Whether the guide has been shown (see `Settings::guide_seen`).
+#[tauri::command]
+fn guide_seen() -> Result<bool, String> {
+    let dir = data_dir().map_err(|e| messages::describe(&e))?;
+    Ok(settings::load(&dir).guide_seen)
+}
+
+/// The guide was shown: not again.
+#[tauri::command]
+fn mark_guide_seen() -> Result<(), String> {
+    let dir = data_dir().map_err(|e| messages::describe(&e))?;
+    let mut settings = settings::load(&dir);
+    if settings.guide_seen {
+        return Ok(());
+    }
+    settings.guide_seen = true;
+    settings::save(&dir, &settings).map_err(|e| format!("保存设置没有成功：{e}"))
+}
+
 /// "以后再说": do not offer fast scans again by ourselves.
 #[tauri::command]
 fn decline_fast_scan() -> Result<(), String> {
@@ -854,6 +873,8 @@ fn main() {
             set_fast_scan,
             set_up_fast_scan,
             decline_fast_scan,
+            guide_seen,
+            mark_guide_seen,
             set_maximize_button_area
         ])
         .run(tauri::generate_context!())
