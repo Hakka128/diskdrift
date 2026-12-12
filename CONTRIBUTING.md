@@ -32,6 +32,11 @@ via `examples/bench` (`BENCHMARKS.md`).
 5. Update `CHANGELOG.md` under `[Unreleased]` where user-visible, and adjust
    docs/README if commands or defaults change.
 
+The steps above run at the repository root and cover the CLI only, and so does
+CI. For changes under `desktop/` (Windows), also run
+`cargo clippy -p diskdrift-desktop --all-targets -- -D warnings` and
+`cargo test -p diskdrift-desktop`; see `desktop/README.md`.
+
 ## Testing guidance
 
 - Filesystem tests use `tempfile`; big-file tests stay modest (Windows

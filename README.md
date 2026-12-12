@@ -157,6 +157,24 @@ $ diskdrift top --json | jq '.[]'           # every mode is machine-readable
 $ diskdrift snapshot ~ --json               # record + get created_at
 ```
 
+## Desktop app
+
+`desktop/` holds a Windows desktop app built on the same library and the same
+database: an overview of what grew and shrank, a directory drill-down, the
+snapshot list with clean-up and compaction, and settings. It can take
+snapshots automatically through Windows Task Scheduler and can sit in the
+tray; both are off until you switch them on. Its interface is in Simplified
+Chinese for now.
+
+It is not part of the v0.1.0 release. To try it, build it from source:
+
+```console
+cargo run -p diskdrift-desktop
+```
+
+[`desktop/README.md`](desktop/README.md) describes what it does, how to build
+the Windows installer, and how the code is laid out.
+
 ## Privacy
 
 - **Local-first.** No network, no cloud, no telemetry, no accounts.
@@ -166,6 +184,10 @@ $ diskdrift snapshot ~ --json               # record + get created_at
 - `prune` only deletes **DiskDrift's own historical snapshots**; it never
   deletes or modifies your files.
 - No background service, no file watcher, no auto-deletion, no auto-upload.
+- The desktop app keeps to the same rules. Its two optional extras are off by
+  default: a Windows scheduled task that takes snapshots and exits, and a tray
+  icon. It makes no network requests; its one link opens the project page in
+  your browser.
 
 ## Performance
 
@@ -223,6 +245,7 @@ runs as a portability/compatibility check.
 - Next: opt-in file-level attribution for small directories; more `--since`
   units; scheduled retention (explicit, user-approved); Windows
   mount-boundary support.
+- In progress: a Windows desktop app (`desktop/`), not part of v0.1.0.
 
 ## Contributing
 
