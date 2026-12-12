@@ -23,7 +23,10 @@ pub fn parse(s: &str) -> Result<DurationSecs> {
     if s.is_empty() {
         return Err(DiskDriftError::BadDuration(s.to_string()));
     }
-    let (num, unit) = s.split_at(s.len() - 1);
+    // Split before the last character, not the last byte: a multi-byte unit
+    // such as `7天` must be rejected, not cut mid-character.
+    let unit_start = s.char_indices().last().map_or(0, |(i, _)| i);
+    let (num, unit) = s.split_at(unit_start);
     let n: i64 = num
         .parse()
         .map_err(|_| DiskDriftError::BadDuration(s.to_string()))?;
@@ -87,6 +90,11 @@ mod tests {
             "abc",
             "1.5d",
             "999999999999999999999d",
+            "7天",
+            "天",
+            "7周",
+            "７d",
+            "7dé",
         ] {
             assert!(parse(bad).is_err(), "{bad:?} must be rejected");
         }

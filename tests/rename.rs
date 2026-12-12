@@ -186,6 +186,33 @@ fn init_notices_legacy_data_without_touching_it() {
         );
         // Legacy data was not deleted or overwritten.
         assert!(legacy_dir.join("whybig.sqlite3").exists());
+        // An empty database may be replaced by the old file.
+        assert!(err2.contains("To reuse it, copy it to"), "{err2}");
+
+        // Once the current database holds snapshots, init must not suggest
+        // copying the old file over it.
+        let tree = td.path().join("tree");
+        fs::create_dir_all(tree.join("a")).unwrap();
+        let (_, err_snap, ok_snap) = run_env(
+            &[
+                "--data-dir",
+                data.to_str().unwrap(),
+                "snapshot",
+                tree.to_str().unwrap(),
+            ],
+            &[],
+        );
+        assert!(ok_snap, "snapshot: {err_snap}");
+        let (out3, err3, ok3) = run_env(
+            &["--data-dir", data.to_str().unwrap(), "init"],
+            &[("APPDATA", fake_appdata.as_path())],
+        );
+        assert!(ok3, "stderr: {err3}");
+        assert!(out3.contains("DiskDrift is ready."), "{out3}");
+        assert!(err3.contains("legacy WhyBig data found"), "{err3}");
+        assert!(!err3.contains("copy it to"), "no overwrite advice: {err3}");
+        assert!(err3.contains("already holds 1 snapshot(s)"), "{err3}");
+        assert!(legacy_dir.join("whybig.sqlite3").exists());
     }
 }
 

@@ -89,10 +89,28 @@ fn run_init(cli: &Cli) -> Result<()> {
             legacy_db.display()
         );
         eprintln!("      DiskDrift does not delete or migrate it automatically.");
-        eprintln!(
-            "      To reuse it, copy it to `{}`, then re-run `diskdrift init`.",
-            db_path.display()
-        );
+        let current = match Storage::open_if_exists(&data_dir)? {
+            Some(storage) => storage.count_snapshots()?,
+            None => 0,
+        };
+        if current > 0 {
+            // Copying the old file over a database that already has history
+            // would replace that history: never suggest it.
+            eprintln!(
+                "      `{}` already holds {} snapshot(s); do not copy the old file over it.",
+                db_path.display(),
+                current
+            );
+            eprintln!(
+                "      To look at the old data, copy it into an empty folder as `diskdrift.db`"
+            );
+            eprintln!("      and run DiskDrift with `--data-dir <that folder>`.");
+        } else {
+            eprintln!(
+                "      To reuse it, copy it to `{}`, then re-run `diskdrift init`.",
+                db_path.display()
+            );
+        }
     }
 
     println!("DiskDrift is ready.");
@@ -297,6 +315,12 @@ fn run_prune(
     let db_size = storage.database_size();
 
     if json {
+        // Apply first: the document may only say `"applied": true` once the
+        // transaction has committed. A failure returns an error (exit 1) and
+        // leaves stdout empty.
+        if apply {
+            apply_prune(&mut storage, &plan)?;
+        }
         let doc = jsonapi::JsonPruneReportV1::build(
             &plan,
             apply,
@@ -305,9 +329,6 @@ fn run_prune(
             oldest_removed_ms,
         );
         println!("{}", jsonapi::serialize(&doc)?);
-        if apply {
-            apply_prune(&mut storage, &plan)?;
-        }
         return Ok(());
     }
 
@@ -317,9 +338,62 @@ fn run_prune(
         println!("Database logical data was reduced. SQLite may retain free pages for reuse.");
         println!("Run `diskdrift compact` to shrink the file explicitly.");
     } else {
-        print_prune_preview(&plan, now_ms, oldest_removed_ms, db_size);
+        let apply_command = prune_apply_command(
+            cli.data_dir.as_deref(),
+            recent_days,
+            daily_days,
+            weekly_days,
+        );
+        print_prune_preview(
+            &plan,
+            &storage.database_path(),
+            oldest_removed_ms,
+            db_size,
+            &apply_command,
+        );
     }
     Ok(())
+}
+
+/// The command that applies exactly what the preview showed: the same
+/// `--data-dir` and the same retention flags, plus `--apply`.
+fn prune_apply_command(
+    data_dir: Option<&Path>,
+    recent_days: Option<u32>,
+    daily_days: Option<u32>,
+    weekly_days: Option<u32>,
+) -> String {
+    let mut parts = vec!["diskdrift".to_string()];
+    if let Some(dir) = data_dir {
+        parts.push("--data-dir".to_string());
+        parts.push(shell_quote(&dir.to_string_lossy()));
+    }
+    parts.push("prune".to_string());
+    for (flag, value) in [
+        ("--recent-days", recent_days),
+        ("--daily-days", daily_days),
+        ("--weekly-days", weekly_days),
+    ] {
+        if let Some(n) = value {
+            parts.push(flag.to_string());
+            parts.push(n.to_string());
+        }
+    }
+    parts.push("--apply".to_string());
+    parts.join(" ")
+}
+
+/// Double-quote an argument that a shell would otherwise split or reinterpret.
+fn shell_quote(arg: &str) -> String {
+    let plain = !arg.is_empty()
+        && arg
+            .chars()
+            .all(|c| c.is_alphanumeric() || "\\/:._-~".contains(c));
+    if plain {
+        arg.to_string()
+    } else {
+        format!("\"{arg}\"")
+    }
 }
 
 /// Execute a prune plan (guarded by its own invariants + single transaction).
@@ -332,9 +406,10 @@ fn apply_prune(
 
 fn print_prune_preview(
     plan: &retention::PrunePlan,
-    now_ms: i64,
+    db_path: &Path,
     oldest_removed_ms: Option<i64>,
     db_size: u64,
+    apply_command: &str,
 ) {
     let as_date = |ms: i64| {
         Utc.timestamp_millis_opt(ms)
@@ -347,6 +422,11 @@ fn print_prune_preview(
     let weekly_kept: usize = plan.roots.iter().map(|r| r.keep_weekly.len()).sum();
 
     println!("Retention Preview");
+    println!("Database: {}", db_path.display());
+    println!(
+        "Policy:   keep all from the last {} days, one per day up to {} days, one per week up to {} days",
+        plan.policy.recent_days, plan.policy.daily_days, plan.policy.weekly_days
+    );
     println!(
         "Snapshots: {}",
         human::number(plan.total_snapshots() as u64)
@@ -371,12 +451,15 @@ fn print_prune_preview(
     println!("  {}", fmt_size::format(db_size));
     println!();
     println!("No data has been deleted.");
-    println!("Run:");
-    println!("  diskdrift prune --apply");
-    println!("to apply this retention policy.");
+    if plan.total_remove() == 0 {
+        println!("Nothing to remove under this policy.");
+    } else {
+        println!("Run:");
+        println!("  {apply_command}");
+        println!("to apply this retention policy.");
+    }
     println!();
     println!("(Retention only removes DiskDrift's own snapshots; it never touches your files.)");
-    let _ = now_ms;
 }
 
 fn run_compact(cli: &Cli) -> Result<()> {
@@ -384,9 +467,16 @@ fn run_compact(cli: &Cli) -> Result<()> {
     let Some(mut storage) = Storage::open_if_exists(&data_dir)? else {
         return Err(DiskDriftError::NotInitialized);
     };
+    let path = storage.database_path();
+    let before = storage.database_size();
     storage.vacuum()?;
+    // Closing the connection checkpoints the write-ahead log, which is what
+    // finally truncates the file; measure after that.
+    drop(storage);
+    let after = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     println!("Database compacted (VACUUM).");
-    println!("  new size: {}", fmt_size::format(storage.database_size()));
+    println!("  before: {}", fmt_size::format(before));
+    println!("  after:  {}", fmt_size::format(after));
     Ok(())
 }
 

@@ -6,7 +6,34 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-No unreleased changes yet.
+### Fixed
+
+- Clean-up no longer gets stuck after the computer's clock was set back. The
+  plan now treats the highest snapshot id as each directory's latest, as the
+  rest of DiskDrift does; before, `prune --apply` and the desktop app's
+  clean-up refused the whole plan, for every directory, until that directory
+  was scanned again.
+- `prune` preview: the command it prints to apply the plan now carries the
+  same `--data-dir` and retention flags as the preview. It used to print a
+  bare `diskdrift prune --apply`, which works on the default database with the
+  default policy. The preview also shows the database path and the policy,
+  and prints no command when nothing would be removed.
+- `prune --apply --json` prints its report only after the snapshots are
+  deleted. If the deletion fails, stdout stays empty and the exit code is 1;
+  it used to print `"applied": true` first.
+- `init` no longer suggests copying old WhyBig data over a database that
+  already holds snapshots.
+- `--since` with a non-ASCII unit, such as `7天`, is rejected as an invalid
+  duration instead of crashing.
+- `compact` reports the file size after the write-ahead log is folded back
+  in, with the size before; it used to report a size from before the file
+  shrank.
+
+### Documentation
+
+- README: lists the seven commands that support `--json` (`init` and
+  `compact` do not), and says that in JSON `diff`, `inspect` and `top` list
+  every entry whatever `--limit` says.
 
 ## [0.2.0] — 2026-12-12
 

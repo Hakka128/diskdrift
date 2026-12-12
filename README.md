@@ -155,10 +155,16 @@ Filesystem → Scanner → SnapshotService → SQLite (directory-level only)
 
 ## JSON / scripting
 
-Every command supports `--json` with a stable, versioned schema
-(`"schema_version": 1`); stdout contains exactly one JSON document
-(no progress bars, no warnings on stdout). Sizes are integer bytes;
-timestamps are RFC3339 UTC. Useful for `jq` pipelines and dashboards.
+`snapshot`, `status`, `diff`, `inspect`, `history`, `top` and `prune` support
+`--json` with a stable, versioned schema (`"schema_version": 1`); stdout
+contains exactly one JSON document (no progress bars, no warnings on stdout).
+Sizes are integer bytes; timestamps are RFC3339 UTC. Useful for `jq` pipelines
+and dashboards.
+
+In JSON, `diff`, `inspect` and `top` always list every entry: `--limit` and
+`--all` only shape the human output (`history --limit` applies to both). When a
+command fails it prints nothing on stdout and exits non-zero, so check the exit
+code.
 
 ```console
 $ diskdrift top --json | jq '.[]'           # every mode is machine-readable
