@@ -54,8 +54,123 @@ function shownSchedule() {
   const pressed = document.querySelector('#st-frequency [aria-pressed="true"]');
   return {
     frequency: pressed ? pressed.dataset.frequency : 'daily',
-    time: $('st-time').value || '09:00',
+    time: timePicker.value,
   };
+}
+
+// The time field: 24-hour, hours and minutes (in fives) in two columns. A
+// minute closes it; so do a click elsewhere and Enter; Esc puts it back.
+const timePicker = {
+  value: '09:00', // what the schedule has
+  hour: 9, // what the open field shows
+  minute: 0,
+  before: null, // the value when it opened, for Esc
+};
+
+function setTimeShown(value) {
+  timePicker.value = value;
+  $('st-time-text').textContent = value;
+}
+
+function openTimePicker() {
+  const [hour, minute] = timePicker.value.split(':').map(Number);
+  timePicker.hour = hour;
+  timePicker.minute = minute;
+  timePicker.before = timePicker.value;
+  renderTimeColumns();
+  closeMenus();
+  $('st-time-menu').hidden = false;
+  $('st-time').setAttribute('aria-expanded', 'true');
+  for (const list of [$('st-time-hours'), $('st-time-minutes')]) {
+    const chosen = list.querySelector('[aria-selected="true"]');
+    if (chosen) chosen.scrollIntoView({ block: 'center' });
+  }
+  const hourButton = $('st-time-hours').querySelector('[aria-selected="true"]');
+  if (hourButton) hourButton.focus();
+}
+
+function renderTimeColumns() {
+  const minutes = Array.from({ length: 12 }, (_, i) => i * 5);
+  if (!minutes.includes(timePicker.minute)) minutes.push(timePicker.minute);
+  minutes.sort((a, b) => a - b);
+  const option = (value, chosen, pick) => {
+    const button = el('button', {
+      type: 'button',
+      class: 'time-option',
+      role: 'option',
+      'aria-selected': String(chosen),
+      tabindex: chosen ? '0' : '-1',
+      text: pad2(value),
+    });
+    button.addEventListener('click', () => pick(value));
+    return button;
+  };
+  $('st-time-hours').replaceChildren(
+    ...Array.from({ length: 24 }, (_, h) =>
+      option(h, h === timePicker.hour, (value) => {
+        timePicker.hour = value;
+        renderTimeColumns();
+        $('st-time-hours').querySelector('[aria-selected="true"]').focus();
+        setTimeShown(`${pad2(timePicker.hour)}:${pad2(timePicker.minute)}`);
+      }),
+    ),
+  );
+  $('st-time-minutes').replaceChildren(
+    ...minutes.map((m) =>
+      option(m, m === timePicker.minute, (value) => {
+        timePicker.minute = value;
+        setTimeShown(`${pad2(timePicker.hour)}:${pad2(timePicker.minute)}`);
+        closeMenus();
+        $('st-time').focus();
+      }),
+    ),
+  );
+}
+
+/** The field closed: save the time if it changed. */
+function commitTime() {
+  const before = timePicker.before;
+  timePicker.before = null;
+  if (before === null || before === timePicker.value) return;
+  changeAuto('set_auto_snapshot', { enabled: $('st-auto').checked, ...shownSchedule() });
+}
+
+/** ↑ ↓ within a column, ← → between them, Enter keeps, Esc puts back. */
+function onTimeKey(event) {
+  const lists = [$('st-time-hours'), $('st-time-minutes')];
+  const list = event.target.closest('.time-list');
+  if (event.key === 'Escape') {
+    event.stopPropagation();
+    setTimeShown(timePicker.before || timePicker.value);
+    timePicker.before = null;
+    closeMenus();
+    $('st-time').focus();
+    return;
+  }
+  if (event.key === 'Enter' && list) {
+    event.preventDefault();
+    event.stopPropagation();
+    event.target.click();
+    if (list === lists[0]) {
+      closeMenus();
+      $('st-time').focus();
+    }
+    return;
+  }
+  if (!list) return;
+  const options = [...list.children];
+  const at = options.indexOf(event.target);
+  let next = null;
+  if (event.key === 'ArrowDown') next = options[Math.min(options.length - 1, at + 1)];
+  if (event.key === 'ArrowUp') next = options[Math.max(0, at - 1)];
+  if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+    const other = lists[list === lists[0] ? 1 : 0];
+    next = other.querySelector('[aria-selected="true"]') || other.firstElementChild;
+  }
+  if (!next) return;
+  event.preventDefault();
+  event.stopPropagation();
+  next.focus();
 }
 
 function renderSettings() {
@@ -86,7 +201,8 @@ function renderSettings() {
             text: `${formatCount(entry.snapshot_count)} 个快照 · 上次是${formatWhen(entry.latest.created_at, now)}`,
           }),
         ),
-        el('label', { class: 'st-root-auto' }, el('span', { class: 'soft', text: '自动拍' }), toggle),
+        el('label', { class: 'st-root-auto' }, el('span', { class: 'soft', text: t('自动拍') }), toggle),
+        rootMoreButton(entry.root, data.roots.length === 1),
       );
     }),
   );
@@ -94,6 +210,99 @@ function renderSettings() {
   $('st-data-dir').textContent = data.status.data_dir;
   $('st-db-size').textContent = formatSize(data.status.database_size_bytes);
   renderAutoCard(now);
+}
+
+/** The ⋯ of a tracked root: snapshot it now, see its space, remove it. */
+function rootMoreButton(root, only) {
+  const button = iconButton(t('{root} 的更多操作', { root }), t('更多操作'), [
+    ['circle', { cx: 5, cy: 12, r: 1.6, fill: 'currentColor', stroke: 'none' }],
+    ['circle', { cx: 12, cy: 12, r: 1.6, fill: 'currentColor', stroke: 'none' }],
+    ['circle', { cx: 19, cy: 12, r: 1.6, fill: 'currentColor', stroke: 'none' }],
+  ]);
+  button.setAttribute('aria-haspopup', 'menu');
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const box = button.getBoundingClientRect();
+    openContextMenu(box.right - 220, box.bottom + 4, null, [
+      { label: t('立即快照'), disabled: Boolean(state.scan), action: () => startSnapshot(root) },
+      {
+        label: t('在空间占用中查看'),
+        action: () => {
+          selectRoot(root);
+          sp.dir = null;
+          showView('space');
+        },
+      },
+      '-',
+      {
+        label: t('移除…'),
+        danger: true,
+        disabled: only || Boolean(state.scan),
+        sub: only ? t('这是唯一追踪的目录') : null,
+        action: () => askRemoveRoot(root),
+      },
+    ]);
+  });
+  return button;
+}
+
+/**
+ * Ask before a root stops being tracked, with what goes (its snapshots and
+ * about how much of the database), then remove it.
+ */
+async function askRemoveRoot(root) {
+  let removal;
+  try {
+    removal = await tauri.core.invoke('root_removal', { root });
+  } catch (err) {
+    showBanner('error', String(err));
+    return;
+  }
+  if (!removal) {
+    showBanner('error', t('{root} 已经没有快照了。', { root }));
+    refresh();
+    return;
+  }
+  const count = removal.snapshot_ids.length;
+  $('remove-title').textContent = t('不再追踪 {root}？', { root });
+  $('remove-count').textContent = t('{count} 个', { count: formatCount(count), n: count });
+  $('remove-size').textContent = t('数据库里约 {size}', { size: formatSize(removal.approx_bytes) });
+  $('remove-error').hidden = true;
+
+  const dialog = $('remove-dialog');
+  const confirm = $('remove-confirm');
+  const cancel = $('remove-cancel');
+  confirm.disabled = removal.only_root;
+  cancel.disabled = false;
+  cancel.onclick = () => dialog.close();
+  confirm.onclick = async () => {
+    confirm.disabled = true;
+    cancel.disabled = true;
+    try {
+      const removed = await tauri.core.invoke('remove_root', { root, previewed: removal.snapshot_ids });
+      dialog.close();
+      if (state.root === root) {
+        state.root = null;
+        forget(STORE_ROOT);
+        state.pair = null;
+        state.inspectPath = null;
+        sp.dir = null;
+      }
+      showBanner('ok', t('已不再追踪 {root}，删除了 {count} 个快照。压缩数据库后文件才会变小。', {
+        root,
+        count: formatCount(removed),
+        n: removed,
+      }));
+      await refresh();
+    } catch (err) {
+      $('remove-error').hidden = false;
+      $('remove-error').textContent = String(err);
+      confirm.disabled = false;
+      cancel.disabled = false;
+    }
+  };
+  dialog.showModal();
+  cancel.focus();
 }
 
 function renderAutoCard(now) {
@@ -109,7 +318,7 @@ function renderAutoCard(now) {
     button.disabled = !canSchedule || auto.busy;
   }
   const time = $('st-time');
-  if (known && document.activeElement !== time) time.value = known.time;
+  if (known && $('st-time-menu').hidden) setTimeShown(known.time);
   time.disabled = !canSchedule || auto.busy;
 
   const problem = $('st-auto-problem');
@@ -425,10 +634,12 @@ function initSettings() {
       });
     });
   }
-  $('st-time').addEventListener('change', () => {
-    if (!/^\d\d:\d\d$/.test($('st-time').value)) return;
-    changeAuto('set_auto_snapshot', { enabled: $('st-auto').checked, ...shownSchedule() });
+  $('st-time').addEventListener('click', () => {
+    if ($('st-time-menu').hidden) openTimePicker();
+    else closeMenus();
   });
+  $('st-time-menu').addEventListener('keydown', onTimeKey);
+  $('st-time-menu').addEventListener('menuclose', commitTime);
 
   // Starting into the tray needs the tray: switching "start" on switches
   // "keep" on, and switching "keep" off switches "start" off.

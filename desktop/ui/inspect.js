@@ -57,6 +57,7 @@ function renderInspect() {
 
   const now = new Date();
   const report = comparison.report;
+  renderRootButton('in', drill.root);
   renderCrumbs(drill);
   $('in-pair-label').textContent =
     `对比 #${report.before.snapshot_id}（${formatDay(report.before.created_at, now)}）` +
@@ -77,12 +78,12 @@ function renderCrumbs(drill) {
   const names = drill.path === drill.root ? [] : inside.split(/[\\/]+/).filter(Boolean);
 
   const parts = [];
-  const sep = () => el('span', { class: 'crumb-sep', 'aria-hidden': 'true', text: '›' });
+  const sep = () => el('span', { class: 'trail-sep', 'aria-hidden': 'true', text: '›' });
   if (names.length === 0) {
-    parts.push(el('span', { class: 'crumb-current', 'aria-current': 'page', text: drill.root }));
+    parts.push(el('span', { class: 'trail-here', 'aria-current': 'page', text: drill.root }));
   } else {
-    const root = el('button', { type: 'button', class: 'link', text: drill.root });
-    root.addEventListener('click', () => showView('overview'));
+    const root = el('button', { type: 'button', class: 'trail-step', text: drill.root });
+    root.addEventListener('click', () => openInspect(null));
     parts.push(root);
   }
 
@@ -91,10 +92,10 @@ function renderCrumbs(drill) {
     path = `${path}${separator}${name}`;
     parts.push(sep());
     if (index === names.length - 1) {
-      parts.push(el('span', { class: 'crumb-current', 'aria-current': 'page', text: name }));
+      parts.push(el('span', { class: 'trail-here', 'aria-current': 'page', text: name }));
     } else {
       const target = path;
-      const link = el('button', { type: 'button', class: 'link', text: name });
+      const link = el('button', { type: 'button', class: 'trail-step', text: name });
       link.addEventListener('click', () => openInspect(target));
       parts.push(link);
     }
@@ -294,6 +295,7 @@ function openPairMenu() {
 }
 
 function initInspect() {
+  initRootButton('in', () => state.drill && state.drill.root, () => loadInspect());
   $('in-pair-button').addEventListener('click', () => {
     if ($('in-pair-menu').hidden) openPairMenu();
     else closeMenus();

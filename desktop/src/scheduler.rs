@@ -16,6 +16,7 @@
 use std::io;
 use std::path::Path;
 
+use crate::lang::tr;
 use crate::settings::{Frequency, TimeOfDay};
 
 /// The task's name in Task Scheduler. A development build uses its own name
@@ -181,7 +182,7 @@ pub fn task_xml(program: &Path, data_dir: &Path, schedule: Schedule) -> String {
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
     <Author>DiskDrift</Author>
-    <Description>DiskDrift 的自动快照：到点记下各个目录的大小，不显示窗口。在 DiskDrift 的“设置”里可以关闭。</Description>
+    <Description>DiskDrift 的自动快照：到点记下各个目录的大小，不显示窗口。在 DiskDrift 的“设置”里可以关闭。 DiskDrift automatic snapshots: notes the size of each folder on schedule, with no window. Turn them off in DiskDrift's Settings.</Description>
   </RegistrationInfo>
   <Triggers>
     <CalendarTrigger>
@@ -482,7 +483,10 @@ mod imp {
             if reachable() {
                 return Ok(());
             }
-            return Err(io::Error::other("Windows 的任务计划没有响应"));
+            return Err(io::Error::other(tr!(
+                "Windows 的任务计划没有响应",
+                "Windows Task Scheduler is not answering"
+            )));
         }
         let output = schtasks(&["/Delete", "/TN", task_name(), "/F"])?;
         if output.status.success() || query()?.is_none() {

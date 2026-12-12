@@ -35,6 +35,7 @@ use diskdrift::snapshot::service::{SnapshotOutcome, SnapshotService};
 use diskdrift::storage::Storage;
 use serde::Serialize;
 
+use crate::lang::tr;
 use crate::scheduler::{xml_escape, DATA_DIR_ARGUMENT};
 use crate::settings;
 
@@ -179,7 +180,7 @@ pub fn task_xml(helper: &Path, data_dir: &Path, user_sid: &str) -> String {
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
     <Author>DiskDrift</Author>
-    <Description>DiskDrift 快速扫描：DiskDrift 拍快照时读取 NTFS 磁盘索引，不显示窗口，不改动任何文件。卸载 DiskDrift 时一起删除。</Description>
+    <Description>DiskDrift 快速扫描：DiskDrift 拍快照时读取 NTFS 磁盘索引，不显示窗口，不改动任何文件。卸载 DiskDrift 时一起删除。 DiskDrift fast scan: reads the NTFS volume index for DiskDrift's snapshots, with no window, changing no file. Removed with DiskDrift.</Description>
     <SecurityDescriptor>D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FRFX;;;{sid})</SecurityDescriptor>
   </RegistrationInfo>
   <Triggers />
@@ -739,11 +740,26 @@ mod imp {
         match run_elevated(&program, &parameters) {
             Ok(0) => Ok(()),
             Ok(code) => Err(SetupError::Failed(match code as i32 {
-                FAILED_USER => "读不出当前账户".to_string(),
-                FAILED_COPY => "复制快速扫描组件失败".to_string(),
-                FAILED_FOLDER => "建不了快速扫描组件的文件夹".to_string(),
-                FAILED_TASK => "注册计划任务失败".to_string(),
-                other => format!("设置程序出错（{other}）"),
+                FAILED_USER => {
+                    tr!("读不出当前账户", "could not read the current account").to_string()
+                }
+                FAILED_COPY => tr!(
+                    "复制快速扫描组件失败",
+                    "could not copy the fast-scan component"
+                )
+                .to_string(),
+                FAILED_FOLDER => tr!(
+                    "建不了快速扫描组件的文件夹",
+                    "could not create the fast-scan component's folder"
+                )
+                .to_string(),
+                FAILED_TASK => {
+                    tr!("注册计划任务失败", "could not register the scheduled task").to_string()
+                }
+                other => tr!(
+                    format!("设置程序出错（{other}）"),
+                    format!("the setup program failed ({other})")
+                ),
             })),
             Err(e) if e.raw_os_error() == Some(ERROR_CANCELLED) => Err(SetupError::Declined),
             Err(e) => Err(SetupError::Failed(e.to_string())),
@@ -877,7 +893,7 @@ mod imp {
         let mut results = Vec::new();
         for letter in requests.letters {
             let result = if !fixed.contains(&letter) {
-                Err("不是本机的固定磁盘".to_string())
+                Err(tr!("不是本机的固定磁盘", "not a fixed drive of this computer").to_string())
             } else {
                 let root = PathBuf::from(format!("{letter}:\\"));
                 VolumeIndex::read_volume(&root)

@@ -348,7 +348,11 @@
     </div>
 
     <div class="trail-row">
-      <nav id="sp-trail" class="trail mono" aria-label="当前位置"></nav>
+      <div class="trail-nav">
+        <button type="button" id="sp-up" class="btn btn-outline btn-small trail-up" title="返回上一级（Alt+↑）" hidden>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></svg>返回上一级</button>
+        <nav id="sp-trail" class="trail mono" aria-label="当前位置"></nav>
+      </div>
       <button type="button" id="sp-inspect" class="link">在目录下钻中查看</button>
     </div>
 
@@ -393,7 +397,14 @@
   <div id="in-content" class="stack" hidden>
 
     <div class="toolbar">
-      <nav id="in-crumbs" class="crumbs mono" aria-label="当前位置"></nav>
+      <div class="menu-anchor">
+        <button type="button" id="in-root-button" class="root-button" aria-haspopup="menu" aria-expanded="false" aria-controls="in-root-menu">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg>
+          <span id="in-root" class="mono root-path"></span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <div id="in-root-menu" class="menu" role="menu" aria-label="追踪的目录" hidden></div>
+      </div>
       <div class="toolbar-right">
         <div class="menu-anchor">
           <button type="button" id="in-pair-button" class="root-button" aria-haspopup="menu" aria-expanded="false" aria-controls="in-pair-menu">
@@ -404,6 +415,10 @@
         </div>
         <button type="button" id="in-open" class="btn btn-outline">在资源管理器中打开</button>
       </div>
+    </div>
+
+    <div class="trail-row">
+      <nav id="in-crumbs" class="trail mono" aria-label="当前位置"></nav>
     </div>
 
     <section class="hero">
@@ -454,7 +469,14 @@
 
     <div class="sn-head">
       <div class="sn-head-text">
-        <div id="sn-root" class="mono quiet selectable"></div>
+        <div class="menu-anchor">
+          <button type="button" id="sn-root-button" class="root-button" aria-haspopup="menu" aria-expanded="false" aria-controls="sn-root-menu">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg>
+            <span id="sn-root" class="mono root-path"></span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div id="sn-root-menu" class="menu" role="menu" aria-label="追踪的目录" hidden></div>
+        </div>
         <h1 id="sn-title" class="serif hero-title"></h1>
         <p id="sn-summary" class="hero-summary"></p>
       </div>
@@ -489,12 +511,27 @@
 
       <aside class="card sn-side">
         <h2 class="serif card-title">保留策略</h2>
-        <label class="field"><span>这么多天以内的快照全部保留</span>
-          <span class="field-row"><input type="number" id="sn-recent" class="input num" min="1" step="1" inputmode="numeric">天</span></label>
-        <label class="field"><span>这么多天以内每天留一个</span>
-          <span class="field-row"><input type="number" id="sn-daily" class="input num" min="2" step="1" inputmode="numeric">天</span></label>
-        <label class="field"><span>这么多天以内每周留一个</span>
-          <span class="field-row"><input type="number" id="sn-weekly" class="input num" min="3" step="1" inputmode="numeric">天</span></label>
+        <div class="field"><span id="sn-recent-label">这么多天以内的快照全部保留</span>
+          <span class="field-row stepper">
+            <button type="button" class="step-btn" data-for="sn-recent" data-step="-1" aria-label="少一天">−</button>
+            <input type="text" id="sn-recent" class="input num step-input" inputmode="numeric" autocomplete="off" aria-labelledby="sn-recent-label sn-recent-unit">
+            <button type="button" class="step-btn" data-for="sn-recent" data-step="1" aria-label="多一天">+</button>
+            <span id="sn-recent-unit">天</span>
+          </span></div>
+        <div class="field"><span id="sn-daily-label">这么多天以内每天留一个</span>
+          <span class="field-row stepper">
+            <button type="button" class="step-btn" data-for="sn-daily" data-step="-1" aria-label="少一天">−</button>
+            <input type="text" id="sn-daily" class="input num step-input" inputmode="numeric" autocomplete="off" aria-labelledby="sn-daily-label sn-daily-unit">
+            <button type="button" class="step-btn" data-for="sn-daily" data-step="1" aria-label="多一天">+</button>
+            <span id="sn-daily-unit">天</span>
+          </span></div>
+        <div class="field"><span id="sn-weekly-label">这么多天以内每周留一个</span>
+          <span class="field-row stepper">
+            <button type="button" class="step-btn" data-for="sn-weekly" data-step="-1" aria-label="少一天">−</button>
+            <input type="text" id="sn-weekly" class="input num step-input" inputmode="numeric" autocomplete="off" aria-labelledby="sn-weekly-label sn-weekly-unit">
+            <button type="button" class="step-btn" data-for="sn-weekly" data-step="1" aria-label="多一天">+</button>
+            <span id="sn-weekly-unit">天</span>
+          </span></div>
         <p id="sn-cleanup-text" class="panel-text"></p>
         <div id="sn-cleanup-confirm" class="confirm" role="alertdialog" aria-labelledby="sn-cleanup-confirm-text" hidden>
           <p id="sn-cleanup-confirm-text" class="confirm-text"></p>
@@ -559,8 +596,21 @@
               <button type="button" data-frequency="weekly">每周</button>
             </div>
           </div>
-          <label class="field"><span>几点拍</span>
-            <input type="time" id="st-time" class="input input-time num" value="09:00"></label>
+          <div class="field">
+            <span id="st-time-label">几点拍</span>
+            <div class="menu-anchor time-anchor">
+              <button type="button" id="st-time" class="time-field" aria-haspopup="dialog" aria-expanded="false" aria-labelledby="st-time-label st-time-text">
+                <span id="st-time-text" class="num">09:00</span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+              </button>
+              <div id="st-time-menu" class="menu time-menu" role="dialog" aria-label="选择时间" hidden>
+                <div class="time-cols">
+                  <div class="time-col"><span class="time-head" aria-hidden="true">时</span><div id="st-time-hours" class="time-list" role="listbox" aria-label="时"></div></div>
+                  <div class="time-col"><span class="time-head" aria-hidden="true">分</span><div id="st-time-minutes" class="time-list" role="listbox" aria-label="分"></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
           <p id="st-auto-problem" class="panel-error" role="alert" hidden></p>
           <p id="st-auto-status" class="note"></p>
           <p id="st-auto-dev" class="note" hidden></p>
@@ -620,6 +670,23 @@
     <button type="button" id="recycle-confirm" class="btn btn-danger">移到回收站</button>
   </div>
 </dialog>
+<dialog id="remove-dialog" class="modal" aria-labelledby="remove-title">
+  <div class="modal-head">
+    <span class="modal-icon modal-icon-danger" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h6l2 2h10v11H3zM9 13.5h6"/></svg></span>
+    <h2 id="remove-title" class="serif modal-title"></h2>
+  </div>
+  <dl class="facts facts-small">
+    <dt>快照</dt><dd id="remove-count" class="num strong"></dd>
+    <dt>占用</dt><dd id="remove-size" class="num"></dd>
+  </dl>
+  <p class="panel-text">这些快照会从 DiskDrift 的数据库里删除，不能恢复。目录里的文件不受影响。</p>
+  <p id="remove-error" class="panel-error" role="alert" hidden></p>
+  <div class="modal-actions">
+    <button type="button" id="remove-cancel" class="btn btn-outline">取消</button>
+    <button type="button" id="remove-confirm" class="btn btn-danger">移除</button>
+  </div>
+</dialog>
+<script src="i18n.js"></script>
 <script src="app.js"></script>
 <script src="drives.js"></script>
 <script src="space.js"></script>

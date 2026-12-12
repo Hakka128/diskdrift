@@ -12,6 +12,7 @@ mod choice;
 mod drill;
 mod drives;
 mod fastscan;
+mod lang;
 mod lock;
 mod messages;
 mod overview;
@@ -39,6 +40,8 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::lang::tr;
+
 /// How often a running scan reports its progress to the page.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
 
@@ -65,7 +68,11 @@ struct Writing {
 impl Writing {
     fn begin(state: &AppState) -> Result<Self, String> {
         if state.writing.swap(true, Ordering::SeqCst) {
-            return Err("正在拍快照、清理或压缩，等它结束再试。".to_string());
+            return Err(tr!(
+                "正在拍快照、清理或压缩，等它结束再试。",
+                "A snapshot, clean-up or compaction is running. Try again when it is done."
+            )
+            .to_string());
         }
         let release = |message: String| {
             state.writing.store(false, Ordering::SeqCst);
@@ -78,9 +85,9 @@ impl Writing {
                 _lock: lock,
             }),
             Ok(None) => Err(release(
-                "另一个 DiskDrift 正在写数据库（多半是到点的自动快照），等它结束再试。".to_string(),
+                tr!("另一个 DiskDrift 正在写数据库（多半是到点的自动快照），等它结束再试。", "Another DiskDrift is writing to the database (most likely a scheduled snapshot). Try again when it is done.").to_string(),
             )),
-            Err(e) => Err(release(format!("数据目录用不了：{e}"))),
+            Err(e) => Err(release(tr!(format!("数据目录用不了：{e}"), format!("The data folder cannot be used: {e}")))),
         }
     }
 }
@@ -104,11 +111,21 @@ fn auto_state_now() -> Result<auto::AutoState, String> {
     let data_dir = data_dir().map_err(|e| messages::describe(&e))?;
     let settings = settings::load(&data_dir);
     let roots = auto::tracked_roots(&data_dir).map_err(|e| messages::describe(&e))?;
-    let task = scheduler::query().map_err(|e| format!("读不了任务计划：{e}"))?;
+    let task = scheduler::query().map_err(|e| {
+        tr!(
+            format!("读不了任务计划：{e}"),
+            format!("Could not read Task Scheduler: {e}")
+        )
+    })?;
     // Only when the settings expect a task is "not found" worth the slower
     // check that the scheduler answers at all.
     let scheduler_answers = task.is_some() || !settings.auto_snapshot || scheduler::reachable();
-    let program = std::env::current_exe().map_err(|e| format!("找不到程序自己的位置：{e}"))?;
+    let program = std::env::current_exe().map_err(|e| {
+        tr!(
+            format!("找不到程序自己的位置：{e}"),
+            format!("Could not find where the program itself is: {e}")
+        )
+    })?;
     Ok(auto::describe(
         &settings,
         &roots,
@@ -135,24 +152,42 @@ fn set_auto_snapshot(
     frequency: String,
     time: String,
 ) -> Result<auto::AutoState, String> {
-    let frequency = settings::Frequency::parse(&frequency).ok_or("频率只能是每天或每周。")?;
-    let time = settings::TimeOfDay::parse(&time).ok_or("时间要写成 HH:MM。")?;
+    let frequency = settings::Frequency::parse(&frequency).ok_or(tr!(
+        "频率只能是每天或每周。",
+        "The frequency can only be daily or weekly."
+    ))?;
+    let time = settings::TimeOfDay::parse(&time)
+        .ok_or(tr!("时间要写成 HH:MM。", "Write the time as HH:MM."))?;
     let data_dir = data_dir().map_err(|e| messages::describe(&e))?;
 
     if enabled {
-        let program = std::env::current_exe().map_err(|e| format!("找不到程序自己的位置：{e}"))?;
+        let program = std::env::current_exe().map_err(|e| {
+            tr!(
+                format!("找不到程序自己的位置：{e}"),
+                format!("Could not find where the program itself is: {e}")
+            )
+        })?;
         let schedule = scheduler::Schedule { frequency, time };
-        scheduler::register(&program, &data_dir, schedule)
-            .map_err(|e| format!("创建自动快照任务没有成功：{e}"))?;
+        scheduler::register(&program, &data_dir, schedule).map_err(|e| {
+            tr!(
+                format!("创建自动快照任务没有成功：{e}"),
+                format!("Could not create the automatic snapshot task: {e}")
+            )
+        })?;
     } else {
-        scheduler::remove().map_err(|e| format!("删除自动快照任务没有成功：{e}"))?;
+        scheduler::remove().map_err(|e| {
+            tr!(
+                format!("删除自动快照任务没有成功：{e}"),
+                format!("Could not delete the automatic snapshot task: {e}")
+            )
+        })?;
     }
 
     let mut settings = settings::load(&data_dir);
     settings.auto_snapshot = enabled;
     settings.frequency = frequency;
     settings.time = time;
-    settings::save(&data_dir, &settings).map_err(|e| format!("保存设置没有成功：{e}"))?;
+    settings::save(&data_dir, &settings).map_err(|e| save_failed(&e))?;
     auto_state_now()
 }
 
@@ -163,7 +198,7 @@ fn set_root_auto(root: String, automatic: bool) -> Result<auto::AutoState, Strin
     let data_dir = data_dir().map_err(|e| messages::describe(&e))?;
     let mut settings = settings::load(&data_dir);
     settings.set_root_automatic(&root, automatic);
-    settings::save(&data_dir, &settings).map_err(|e| format!("保存设置没有成功：{e}"))?;
+    settings::save(&data_dir, &settings).map_err(|e| save_failed(&e))?;
     auto_state_now()
 }
 
@@ -292,7 +327,46 @@ fn clean_up_snapshots(
     match run() {
         Ok(snapshots::CleanUp::Removed(count)) => Ok(count),
         Ok(snapshots::CleanUp::Stale) => {
-            Err("要清理的快照和刚才预览的不一样了，没有删除任何东西。请再看一遍预览。".to_string())
+            Err(tr!("要清理的快照和刚才预览的不一样了，没有删除任何东西。请再看一遍预览。", "The snapshots to clean up are no longer the ones previewed, so nothing was deleted. Please look at the preview again.").to_string())
+        }
+        Err(e) => Err(messages::describe(&e)),
+    }
+}
+
+/// What removing a tracked root would delete, for the confirmation.
+#[tauri::command(async)]
+fn root_removal(root: String) -> Result<Option<snapshots::RootRemoval>, String> {
+    let run = || -> LibResult<Option<snapshots::RootRemoval>> {
+        snapshots::root_removal(&data_dir()?, &root)
+    };
+    run().map_err(|e| messages::describe(&e))
+}
+
+/// Stop tracking `root`: delete its snapshots, which must be exactly
+/// `previewed` (what the confirmation showed). Its "automatic" switch is
+/// forgotten too. Returns how many snapshots were deleted.
+#[tauri::command(async)]
+fn remove_root(
+    state: State<'_, AppState>,
+    root: String,
+    previewed: Vec<i64>,
+) -> Result<i64, String> {
+    let _writing = Writing::begin(&state)?;
+    let data_dir = data_dir().map_err(|e| messages::describe(&e))?;
+    match snapshots::remove_root(&data_dir, &root, &previewed) {
+        Ok(snapshots::RemoveRoot::Removed(count)) => {
+            let mut settings = settings::load(&data_dir);
+            if !settings.root_is_automatic(&root) {
+                settings.set_root_automatic(&root, true);
+                let _ = settings::save(&data_dir, &settings);
+            }
+            Ok(count)
+        }
+        Ok(snapshots::RemoveRoot::Stale) => Err(
+            tr!("这个目录的快照和刚才看到的不一样了，没有删除任何东西。请再确认一次。", "This folder's snapshots are no longer the ones shown, so nothing was deleted. Please confirm again.").to_string(),
+        ),
+        Ok(snapshots::RemoveRoot::OnlyRoot) => {
+            Err(tr!("这是唯一追踪的目录，不能移除。", "This is the only tracked folder, so it cannot be removed.").to_string())
         }
         Err(e) => Err(messages::describe(&e)),
     }
@@ -310,7 +384,10 @@ async fn compact_database(state: State<'_, AppState>) -> Result<snapshots::Compa
     .await;
     match outcome {
         Ok(result) => result.map_err(|e| messages::describe(&e)),
-        Err(e) => Err(format!("压缩意外中断：{e}")),
+        Err(e) => Err(tr!(
+            format!("压缩意外中断：{e}"),
+            format!("Compacting stopped unexpectedly: {e}")
+        )),
     }
 }
 
@@ -324,13 +401,21 @@ fn now_ms() -> i64 {
 fn open_folder(path: String) -> Result<(), String> {
     let dir = PathBuf::from(&path);
     if !dir.is_absolute() || !dir.is_dir() {
-        return Err(format!("这个目录现在不存在：{path}"));
+        return Err(tr!(
+            format!("这个目录现在不存在：{path}"),
+            format!("This folder does not exist now: {path}")
+        ));
     }
     std::process::Command::new(system_opener())
         .arg(&dir)
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("打不开文件管理器：{e}"))
+        .map_err(|e| {
+            tr!(
+                format!("打不开文件管理器：{e}"),
+                format!("Could not open File Explorer: {e}")
+            )
+        })
 }
 
 /// The tracked roots, from the snapshots.
@@ -423,7 +508,12 @@ fn open_project_page() -> Result<(), String> {
         .arg(PROJECT_PAGE)
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("打不开浏览器：{e}"))
+        .map_err(|e| {
+            tr!(
+                format!("打不开浏览器：{e}"),
+                format!("Could not open the browser: {e}")
+            )
+        })
 }
 
 /// Record a snapshot of `path` on a background thread. `on_progress` receives
@@ -455,7 +545,10 @@ async fn take_snapshot(
         }
         Ok(Err(DiskDriftError::Cancelled)) => Ok(None),
         Ok(Err(e)) => Err(messages::describe(&e)),
-        Err(e) => Err(format!("快照意外中断：{e}")),
+        Err(e) => Err(tr!(
+            format!("快照意外中断：{e}"),
+            format!("The snapshot stopped unexpectedly: {e}")
+        )),
     }
 }
 
@@ -497,7 +590,7 @@ async fn pick_folder(window: WebviewWindow, start_dir: Option<String>) -> Option
         .dialog()
         .file()
         .set_parent(&window)
-        .set_title("选择要追踪的目录");
+        .set_title(tr!("选择要追踪的目录", "Choose a folder to track"));
     if let Some(dir) = start_dir.filter(|d| Path::new(d).is_dir()) {
         dialog = dialog.set_directory(dir);
     }
@@ -568,7 +661,10 @@ fn keep_in_tray_on_close(window: &WebviewWindow) {
         let window = handle.clone();
         handle
             .dialog()
-            .message("DiskDrift 还在运行，收在任务栏右下角的托盘里。点托盘图标可以再打开，右键可以退出。不想让它留在托盘，可以在“设置”里关掉。")
+            .message(tr!(
+                "DiskDrift 还在运行，收在任务栏右下角的托盘里。点托盘图标可以再打开，右键可以退出。不想让它留在托盘，可以在“设置”里关掉。",
+                "DiskDrift is still running, in the tray at the bottom right of the taskbar. Click the tray icon to open it again, or right-click it to quit. To stop it staying in the tray, turn that off in Settings."
+            ))
             .title("DiskDrift")
             .parent(&handle)
             .show(move |_| {
@@ -596,7 +692,13 @@ fn tray_state_now(app: &AppHandle) -> TrayState {
         .unwrap_or_default();
     let (start_in_tray, problem) = match app.autolaunch().is_enabled() {
         Ok(enabled) => (enabled, None),
-        Err(e) => (false, Some(format!("读不了开机启动项：{e}"))),
+        Err(e) => (
+            false,
+            Some(tr!(
+                format!("读不了开机启动项：{e}"),
+                format!("Could not read the start-up entry: {e}")
+            )),
+        ),
     };
     TrayState {
         keep_in_tray: settings.keep_in_tray,
@@ -625,21 +727,32 @@ fn set_tray(app: AppHandle, keep_in_tray: bool, start_in_tray: bool) -> Result<T
     let launcher = app.autolaunch();
     let registered = launcher.is_enabled().unwrap_or(false);
     if start_in_tray && !registered {
-        launcher
-            .enable()
-            .map_err(|e| format!("登记开机启动没有成功：{e}"))?;
+        launcher.enable().map_err(|e| {
+            tr!(
+                format!("登记开机启动没有成功：{e}"),
+                format!("Could not set DiskDrift to start with Windows: {e}")
+            )
+        })?;
     } else if !start_in_tray && registered {
-        launcher
-            .disable()
-            .map_err(|e| format!("撤销开机启动没有成功：{e}"))?;
+        launcher.disable().map_err(|e| {
+            tr!(
+                format!("撤销开机启动没有成功：{e}"),
+                format!("Could not stop DiskDrift starting with Windows: {e}")
+            )
+        })?;
     }
-    tray::set_visible(&app, keep_in_tray).map_err(|e| format!("托盘图标没有显示出来：{e}"))?;
+    tray::set_visible(&app, keep_in_tray).map_err(|e| {
+        tr!(
+            format!("托盘图标没有显示出来：{e}"),
+            format!("The tray icon did not appear: {e}")
+        )
+    })?;
 
     let data_dir = data_dir().map_err(|e| messages::describe(&e))?;
     let mut settings = settings::load(&data_dir);
     settings.keep_in_tray = keep_in_tray;
     settings.start_in_tray = start_in_tray;
-    settings::save(&data_dir, &settings).map_err(|e| format!("保存设置没有成功：{e}"))?;
+    settings::save(&data_dir, &settings).map_err(|e| save_failed(&e))?;
     Ok(tray_state_now(&app))
 }
 
@@ -677,7 +790,7 @@ fn set_fast_scan(enabled: bool) -> Result<fastscan::FastScanState, String> {
     let dir = data_dir().map_err(|e| messages::describe(&e))?;
     let mut settings = settings::load(&dir);
     settings.fast_scan = enabled;
-    settings::save(&dir, &settings).map_err(|e| format!("保存设置没有成功：{e}"))?;
+    settings::save(&dir, &settings).map_err(|e| save_failed(&e))?;
     Ok(fastscan::state(&dir))
 }
 
@@ -688,13 +801,18 @@ async fn set_up_fast_scan() -> Result<fastscan::FastScanState, String> {
     let asked = dir.clone();
     let result = tauri::async_runtime::spawn_blocking(move || fastscan::set_up(&asked))
         .await
-        .map_err(|e| format!("设置意外中断：{e}"))?;
+        .map_err(|e| {
+            tr!(
+                format!("设置意外中断：{e}"),
+                format!("Setting up stopped unexpectedly: {e}")
+            )
+        })?;
     match result {
         Ok(()) => {
             let mut settings = settings::load(&dir);
             settings.fast_scan = true;
             settings.fast_scan_declined = false;
-            settings::save(&dir, &settings).map_err(|e| format!("保存设置没有成功：{e}"))?;
+            settings::save(&dir, &settings).map_err(|e| save_failed(&e))?;
             Ok(fastscan::state(&dir))
         }
         Err(failure) => {
@@ -704,11 +822,90 @@ async fn set_up_fast_scan() -> Result<fastscan::FastScanState, String> {
             settings.fast_scan_declined = true;
             let _ = settings::save(&dir, &settings);
             Err(match failure {
-                fastscan::SetupError::Declined => "没有获得授权，仍逐个目录扫描。".to_string(),
-                fastscan::SetupError::Failed(why) => format!("快速扫描没有设好：{why}"),
+                fastscan::SetupError::Declined => tr!(
+                    "没有获得授权，仍逐个目录扫描。",
+                    "Permission was not given; snapshots still scan folder by folder."
+                )
+                .to_string(),
+                fastscan::SetupError::Failed(why) => tr!(
+                    format!("快速扫描没有设好：{why}"),
+                    format!("Fast scan was not set up: {why}")
+                ),
             })
         }
     }
+}
+
+/// The look and the language of the app, as the page needs them.
+#[derive(Debug, Serialize)]
+struct Appearance {
+    /// `system`, `light` or `dark`.
+    theme: &'static str,
+    /// The setting: `system`, `zh-CN` or `en`.
+    language: &'static str,
+    /// What the setting means here now: `zh` or `en`.
+    lang: &'static str,
+}
+
+fn appearance_of(settings: &settings::Settings) -> Appearance {
+    Appearance {
+        theme: settings.theme.as_str(),
+        language: settings.language.as_str(),
+        lang: lang::resolve(settings.language).code(),
+    }
+}
+
+#[tauri::command]
+fn appearance() -> Result<Appearance, String> {
+    let dir = data_dir().map_err(|e| messages::describe(&e))?;
+    Ok(appearance_of(&settings::load(&dir)))
+}
+
+/// Change the theme and the language. The backend's own wording (the tray,
+/// messages) follows at once; the page redraws itself.
+#[tauri::command]
+fn set_appearance(
+    app: AppHandle,
+    window: WebviewWindow,
+    theme: String,
+    language: String,
+) -> Result<Appearance, String> {
+    let theme = settings::Theme::parse(&theme).ok_or_else(|| format!("unknown theme: {theme}"))?;
+    let language = settings::Language::parse(&language)
+        .ok_or_else(|| format!("unknown language: {language}"))?;
+    let dir = data_dir().map_err(|e| messages::describe(&e))?;
+    let mut settings = settings::load(&dir);
+    settings.theme = theme;
+    settings.language = language;
+    lang::set(lang::resolve(language));
+    settings::save(&dir, &settings).map_err(|e| save_failed(&e))?;
+    tray::relabel(&app);
+    paint_background(&window, theme);
+    Ok(appearance_of(&settings))
+}
+
+/// The window's own background, under the page: dark with the dark theme, so
+/// nothing light shows before the page has drawn.
+fn paint_background(window: &WebviewWindow, theme: settings::Theme) {
+    let dark = match theme {
+        settings::Theme::Dark => true,
+        settings::Theme::Light => false,
+        settings::Theme::System => window.theme().is_ok_and(|t| t == tauri::Theme::Dark),
+    };
+    let color = if dark {
+        tauri::window::Color(0x1B, 0x1A, 0x18, 0xFF)
+    } else {
+        tauri::window::Color(0xF8, 0xF6, 0xF0, 0xFF)
+    };
+    let _ = window.set_background_color(Some(color));
+}
+
+/// The message when desktop.conf could not be written.
+fn save_failed(e: &std::io::Error) -> String {
+    tr!(
+        format!("保存设置没有成功：{e}"),
+        format!("Could not save the settings: {e}")
+    )
 }
 
 /// Whether the guide has been shown (see `Settings::guide_seen`).
@@ -727,7 +924,7 @@ fn mark_guide_seen() -> Result<(), String> {
         return Ok(());
     }
     settings.guide_seen = true;
-    settings::save(&dir, &settings).map_err(|e| format!("保存设置没有成功：{e}"))
+    settings::save(&dir, &settings).map_err(|e| save_failed(&e))
 }
 
 /// "以后再说": do not offer fast scans again by ourselves.
@@ -736,7 +933,7 @@ fn decline_fast_scan() -> Result<(), String> {
     let dir = data_dir().map_err(|e| messages::describe(&e))?;
     let mut settings = settings::load(&dir);
     settings.fast_scan_declined = true;
-    settings::save(&dir, &settings).map_err(|e| format!("保存设置没有成功：{e}"))
+    settings::save(&dir, &settings).map_err(|e| save_failed(&e))
 }
 
 /// The data directory given after `--data-dir`, if any.
@@ -781,6 +978,7 @@ fn scheduled_run(arguments: &[String]) -> i32 {
             Err(_) => return 2,
         },
     };
+    lang::set(lang::resolve(settings::load(&data_dir).language));
     let report = auto::run(&data_dir, now_ms(), auto::LOCK_PATIENCE);
     // Best effort: the snapshots are what matters, the note is a courtesy.
     let _ = auto::record(&data_dir, now_ms(), &report);
@@ -820,6 +1018,7 @@ fn main() {
             let settings = data_dir()
                 .map(|dir| settings::load(&dir))
                 .unwrap_or_default();
+            lang::set(lang::resolve(settings.language));
             tray::set_visible(app.handle(), settings.keep_in_tray)?;
             let show = !(start_in_tray && settings.keep_in_tray);
             app.manage(Launch {
@@ -827,6 +1026,7 @@ fn main() {
                 shown: AtomicBool::new(false),
             });
             if let Some(window) = app.get_webview_window("main") {
+                paint_background(&window, settings.theme);
                 snap_layout::attach(&window);
                 keep_in_tray_on_close(&window);
                 // The window is created hidden. Started by Windows at log-on
@@ -858,6 +1058,8 @@ fn main() {
             open_project_page,
             snapshots,
             clean_up_snapshots,
+            root_removal,
+            remove_root,
             compact_database,
             take_snapshot,
             cancel_snapshot,
@@ -875,6 +1077,8 @@ fn main() {
             decline_fast_scan,
             guide_seen,
             mark_guide_seen,
+            appearance,
+            set_appearance,
             set_maximize_button_area
         ])
         .run(tauri::generate_context!())

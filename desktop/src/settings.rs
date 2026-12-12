@@ -63,6 +63,60 @@ impl TimeOfDay {
     }
 }
 
+/// Light or dark, or as the system is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Theme {
+    System,
+    Light,
+    Dark,
+}
+
+impl Theme {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Theme::System => "system",
+            Theme::Light => "light",
+            Theme::Dark => "dark",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "system" => Some(Theme::System),
+            "light" => Some(Theme::Light),
+            "dark" => Some(Theme::Dark),
+            _ => None,
+        }
+    }
+}
+
+/// The language of the interface, or the system's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Language {
+    System,
+    Chinese,
+    English,
+}
+
+impl Language {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Language::System => "system",
+            Language::Chinese => "zh-CN",
+            Language::English => "en",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "system" => Some(Language::System),
+            "zh-CN" => Some(Language::Chinese),
+            "en" => Some(Language::English),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     /// The user wants scheduled snapshots. Whether they actually happen is up
@@ -88,6 +142,8 @@ pub struct Settings {
     /// The guide has been shown: the first run's for a new user, or, once,
     /// the new settings' for someone who used an older version.
     pub guide_seen: bool,
+    pub theme: Theme,
+    pub language: Language,
 }
 
 impl Default for Settings {
@@ -103,6 +159,8 @@ impl Default for Settings {
             fast_scan: true,
             fast_scan_declined: false,
             guide_seen: false,
+            theme: Theme::System,
+            language: Language::System,
         }
     }
 }
@@ -135,6 +193,8 @@ impl Settings {
             flag(self.fast_scan_declined)
         ));
         text.push_str(&format!("guide_seen={}\n", flag(self.guide_seen)));
+        text.push_str(&format!("theme={}\n", self.theme.as_str()));
+        text.push_str(&format!("language={}\n", self.language.as_str()));
         for root in &self.auto_off_roots {
             text.push_str(&format!("auto_off_root={root}\n"));
         }
@@ -173,6 +233,10 @@ impl Settings {
                     settings.frequency = Frequency::parse(value).unwrap_or(settings.frequency)
                 }
                 "time" => settings.time = TimeOfDay::parse(value).unwrap_or(settings.time),
+                "theme" => settings.theme = Theme::parse(value).unwrap_or(settings.theme),
+                "language" => {
+                    settings.language = Language::parse(value).unwrap_or(settings.language)
+                }
                 "auto_off_root" if !value.is_empty() => settings.set_root_automatic(value, false),
                 _ => {}
             }
@@ -219,6 +283,8 @@ mod tests {
         assert!(settings.fast_scan, "fast scans are on unless turned off");
         assert!(!settings.fast_scan_declined);
         assert!(!settings.guide_seen);
+        assert_eq!(settings.theme, Theme::System);
+        assert_eq!(settings.language, Language::System);
         assert!(settings.root_is_automatic("anything"));
         assert!(!path(td.path()).exists(), "reading creates nothing");
     }
@@ -240,6 +306,8 @@ mod tests {
             fast_scan: false,
             fast_scan_declined: true,
             guide_seen: true,
+            theme: Theme::Dark,
+            language: Language::English,
         };
         // Paths keep their spaces, `=` and non-ASCII characters.
         settings.set_root_automatic(r"D:\My Files\a=b", false);
@@ -265,7 +333,7 @@ mod tests {
 
     #[test]
     fn damaged_or_unknown_lines_fall_back_to_the_defaults() {
-        let text = "auto_snapshot=maybe\nfrequency=hourly\ntime=25:00\nnonsense\nfuture_key=1\r\ntime=7:5\n";
+        let text = "auto_snapshot=maybe\nfrequency=hourly\ntime=25:00\nnonsense\nfuture_key=1\r\ntime=7:5\ntheme=pink\nlanguage=fr\n";
         assert_eq!(Settings::from_text(text), Settings::default());
         // A good line among bad ones still counts, with Windows line endings too.
         let text = "time=bad\r\nauto_snapshot=on\r\ntime=06:30\r\n";

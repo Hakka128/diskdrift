@@ -77,6 +77,14 @@ function recall(key) {
   }
 }
 
+function forget(key) {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Nothing remembered, then.
+  }
+}
+
 function remember(key, value) {
   try {
     window.localStorage.setItem(key, value);
@@ -1005,34 +1013,63 @@ function selectRoot(root) {
   load();
 }
 
-function openRootMenu() {
-  const { roots, current } = state.data;
+/**
+ * The tracked roots as menu items, `shown` ticked; choosing another one
+ * makes it the root of every page and then runs `after` (to load the page
+ * the menu is on).
+ */
+function rootMenuItems(shown, after) {
+  const roots = (state.data && state.data.roots) || [];
   const now = new Date();
-  const menu = $('root-menu');
-
-  const items = roots.map((entry) => {
+  return roots.map((entry) => {
     const item = el(
       'button',
-      {
-        type: 'button',
-        class: 'menu-item',
-        role: 'menuitemradio',
-        'aria-checked': String(entry.root === current.root),
-      },
+      { type: 'button', class: 'menu-item', role: 'menuitemradio', 'aria-checked': String(entry.root === shown) },
       el('span', { class: 'mono menu-item-path', text: entry.root }),
       el('span', {
         class: 'menu-item-sub',
-        text:
-          `${formatCount(entry.snapshot_count)} 个快照 · 上次 ${formatWhen(entry.latest.created_at, now)}` +
-          ` · ${formatSize(entry.latest.total_size_bytes)}`,
+        text: t('{count} 个快照 · 上次 {when} · {size}', {
+          count: formatCount(entry.snapshot_count),
+          n: entry.snapshot_count,
+          when: formatWhen(entry.latest.created_at, now),
+          size: formatSize(entry.latest.total_size_bytes),
+        }),
       }),
     );
     item.addEventListener('click', () => {
-      closeRootMenu();
-      selectRoot(entry.root);
+      closeMenus();
+      if (entry.root !== shown) {
+        selectRoot(entry.root);
+        if (after) after();
+      }
     });
     return item;
   });
+}
+
+/** The root button of a page: its path, and what a screen reader says. */
+function renderRootButton(prefix, root) {
+  $(`${prefix}-root`).textContent = root;
+  const button = $(`${prefix}-root-button`);
+  button.title = root;
+  button.setAttribute('aria-label', t('切换追踪的目录，当前 {root}', { root }));
+}
+
+/** Wire a page's root button to the roots menu. */
+function initRootButton(prefix, shownRoot, after) {
+  $(`${prefix}-root-button`).addEventListener('click', () => {
+    if (!$(`${prefix}-root-menu`).hidden) {
+      closeMenus();
+      return;
+    }
+    openMenu($(`${prefix}-root-button`), $(`${prefix}-root-menu`), rootMenuItems(shownRoot(), after));
+  });
+}
+
+function openRootMenu() {
+  const { current } = state.data;
+  const menu = $('root-menu');
+  const items = rootMenuItems(current.root);
 
   const add = el(
     'button',
@@ -1102,6 +1139,8 @@ function closeMenus() {
     menu.hidden = true;
     const button = menu.parentElement.querySelector('[aria-haspopup]');
     if (button) button.setAttribute('aria-expanded', 'false');
+    // A pop-up that keeps a choice (the time field) takes it as it closes.
+    menu.dispatchEvent(new Event('menuclose'));
   }
 }
 

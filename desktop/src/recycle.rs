@@ -14,6 +14,7 @@ use std::time::UNIX_EPOCH;
 use diskdrift::pathutil::{is_under, paths_equal};
 use serde::Serialize;
 
+use crate::lang::tr;
 use crate::overview::rfc3339_utc;
 
 /// What the confirmation shows about an item, read from the disk now.
@@ -87,31 +88,49 @@ const SYSTEM_NAMES: &[&str] = &[
 pub fn refusal(path: &Path, roots: &[String], protected: &Protected) -> Option<String> {
     let under_root = roots.iter().any(|root| is_under(path, Path::new(root)));
     if !under_root {
-        return Some("只能移走追踪的目录里的东西。".to_string());
+        return Some(
+            tr!(
+                "只能移走追踪的目录里的东西。",
+                "Only things inside a tracked folder can be moved."
+            )
+            .to_string(),
+        );
     }
     if roots.iter().any(|root| paths_equal(path, Path::new(root))) {
-        return Some("这是追踪的目录本身。".to_string());
+        return Some(tr!("这是追踪的目录本身。", "This is the tracked folder itself.").to_string());
     }
     if path.parent().is_none() || path.parent() == Some(Path::new("")) {
-        return Some("这是整个盘。".to_string());
+        return Some(tr!("这是整个盘。", "This is a whole drive.").to_string());
     }
     if path.ancestors().any(|at| {
         at.file_name()
             .map(|n| n.to_string_lossy().to_lowercase())
             .is_some_and(|n| SYSTEM_NAMES.contains(&n.as_str()))
     }) {
-        return Some("这是系统文件。".to_string());
+        return Some(tr!("这是系统文件。", "This is a system file.").to_string());
     }
     if protected.system.iter().any(|dir| is_under(path, dir)) {
-        return Some("这是 Windows 或程序的系统文件夹里的东西。".to_string());
+        return Some(
+            tr!(
+                "这是 Windows 或程序的系统文件夹里的东西。",
+                "This is inside a system folder of Windows or of installed programs."
+            )
+            .to_string(),
+        );
     }
     if let Some(users) = &protected.users {
         if paths_equal(path, users) || path.parent().is_some_and(|p| paths_equal(p, users)) {
-            return Some("这是用户文件夹本身。".to_string());
+            return Some(tr!("这是用户文件夹本身。", "This is a user folder itself.").to_string());
         }
     }
     if !protected.data_dir.as_os_str().is_empty() && is_under(&protected.data_dir, path) {
-        return Some("DiskDrift 的数据在这里面。".to_string());
+        return Some(
+            tr!(
+                "DiskDrift 的数据在这里面。",
+                "DiskDrift's own data is in here."
+            )
+            .to_string(),
+        );
     }
     None
 }
@@ -129,30 +148,30 @@ pub fn warning_for(path: &Path, is_dir: bool) -> Option<&'static str> {
         .unwrap_or_default();
     if is_dir {
         return match name.as_str() {
-            ".git" => Some("这是 Git 仓库的全部历史：没有推送到别处的提交都在这里面。"),
+            ".git" => Some(tr!("这是 Git 仓库的全部历史：没有推送到别处的提交都在这里面。", "This is the whole history of a Git repository: any commits not pushed elsewhere are in here.")),
             "docker" if full.ends_with("\\appdata\\local\\docker") => {
-                Some("这是 Docker Desktop 的数据：Docker 里的镜像、容器和数据都在这里面。")
+                Some(tr!("这是 Docker Desktop 的数据：Docker 里的镜像、容器和数据都在这里面。", "This is Docker Desktop's data: Docker's images, containers and volumes are in here."))
             }
-            "appdata" => Some("这里是各个程序的设置和数据，移走后很多程序要重新设置。"),
+            "appdata" => Some(tr!("这里是各个程序的设置和数据，移走后很多程序要重新设置。", "Programs keep their settings and data here; after moving it, many programs need setting up again.")),
             "documents" | "desktop" | "pictures" | "videos" | "music" | "文档" | "桌面"
-            | "图片" | "视频" | "音乐" => Some("这里通常是你自己的文件。"),
+            | "图片" | "视频" | "音乐" => Some(tr!("这里通常是你自己的文件。", "This is usually your own files.")),
             _ => None,
         };
     }
     if ext == "vhdx" && full.contains("\\docker\\") {
-        return Some("这是 Docker Desktop 的虚拟磁盘：Docker 里的镜像、容器和数据都在这个文件里。");
+        return Some(tr!("这是 Docker Desktop 的虚拟磁盘：Docker 里的镜像、容器和数据都在这个文件里。", "This is Docker Desktop's virtual disk: Docker's images, containers and volumes are all in this file."));
     }
     if ext == "vhdx" && (full.contains("\\packages\\") || full.contains("wsl")) {
         return Some(
-            "这是 WSL（Windows 里的 Linux）的虚拟磁盘：里面的 Linux 系统和文件都在这个文件里。",
+            tr!("这是 WSL（Windows 里的 Linux）的虚拟磁盘：里面的 Linux 系统和文件都在这个文件里。", "This is a WSL (Linux on Windows) virtual disk: the Linux system and its files are all in this file."),
         );
     }
     match ext.as_str() {
         "vhdx" | "vhd" | "vmdk" | "vdi" | "qcow2" => {
-            Some("这是虚拟机的硬盘文件：虚拟机里的系统和文件都在这个文件里。")
+            Some(tr!("这是虚拟机的硬盘文件：虚拟机里的系统和文件都在这个文件里。", "This is a virtual machine's disk: the system and files inside the virtual machine are all in this file."))
         }
-        "pst" => Some("这是 Outlook 的邮件存档：存在本机的邮件都在里面，可能没有别的备份。"),
-        "ost" => Some("这是 Outlook 的邮件缓存：Outlook 开着的时候移不走，移走后会重新下载。"),
+        "pst" => Some(tr!("这是 Outlook 的邮件存档：存在本机的邮件都在里面，可能没有别的备份。", "This is an Outlook mail archive: mail kept on this computer is in it, possibly with no other copy.")),
+        "ost" => Some(tr!("这是 Outlook 的邮件缓存：Outlook 开着的时候移不走，移走后会重新下载。", "This is Outlook's mail cache: it cannot be moved while Outlook is open, and is downloaded again after moving.")),
         _ => None,
     }
 }
@@ -168,9 +187,17 @@ pub fn preview(path: &Path, roots: &[String], protected: &Protected) -> Preview 
     let is_dir = meta.as_ref().is_ok_and(|m| m.is_dir());
     let mut refusal_now = refusal(path, roots, protected);
     match &meta {
-        Err(_) if refusal_now.is_none() => refusal_now = Some("它已经不在了。".to_string()),
+        Err(_) if refusal_now.is_none() => {
+            refusal_now = Some(tr!("它已经不在了。", "It is not there any more.").to_string())
+        }
         Ok(m) if m.file_type().is_symlink() && refusal_now.is_none() => {
-            refusal_now = Some("这是一个链接，DiskDrift 不移动链接。".to_string());
+            refusal_now = Some(
+                tr!(
+                    "这是一个链接，DiskDrift 不移动链接。",
+                    "This is a link; DiskDrift does not move links."
+                )
+                .to_string(),
+            );
         }
         _ => {}
     }
@@ -225,7 +252,11 @@ pub fn move_to_recycle_bin(
         return Err(why);
     }
     if !now.is_dir && (now.size_bytes != seen.size_bytes || now.modified_ms != seen.modified_ms) {
-        return Err("这个文件刚刚变过了，请重新确认一次。".to_string());
+        return Err(tr!(
+            "这个文件刚刚变过了，请重新确认一次。",
+            "This file has just changed. Please confirm again."
+        )
+        .to_string());
     }
     imp::recycle(path, window)
 }
@@ -233,7 +264,10 @@ pub fn move_to_recycle_bin(
 /// Show `path` selected in File Explorer.
 pub fn show_in_explorer(path: &Path) -> Result<(), String> {
     if !path.is_absolute() || std::fs::symlink_metadata(path).is_err() {
-        return Err(format!("它现在不在了：{}", path.display()));
+        return Err(tr!(
+            format!("它现在不在了：{}", path.display()),
+            format!("It is not there now: {}", path.display())
+        ));
     }
     imp::show(path)
 }
@@ -243,7 +277,11 @@ mod imp {
     use super::*;
 
     pub fn recycle(_path: &Path, _window: isize) -> Result<Outcome, String> {
-        Err("移到回收站只在 Windows 上可用。".to_string())
+        Err(tr!(
+            "移到回收站只在 Windows 上可用。",
+            "Moving to the Recycle Bin works on Windows only."
+        )
+        .to_string())
     }
 
     pub fn show(path: &Path) -> Result<(), String> {
@@ -299,7 +337,11 @@ mod imp {
         let text = path.as_os_str();
         let plain = text.to_string_lossy();
         if plain.starts_with(r"\\?\") {
-            return Err("这个路径太长，Windows 的回收站处理不了。".to_string());
+            return Err(tr!(
+                "这个路径太长，Windows 的回收站处理不了。",
+                "This path is too long for the Windows Recycle Bin."
+            )
+            .to_string());
         }
         // Double NUL-terminated, as the shell wants a list of names.
         let from: Vec<u16> = text.encode_wide().chain([0, 0]).collect();
@@ -330,7 +372,7 @@ mod imp {
                 unsafe { CoUninitialize() };
             }
             if code != 0 {
-                return Err(format!("没能移到回收站（{code:#x}），可能有程序正在用它。"));
+                return Err(tr!(format!("没能移到回收站（{code:#x}），可能有程序正在用它。"), format!("Could not move it to the Recycle Bin ({code:#x}); a program may be using it.")));
             }
             if op.aborted != 0 || path.exists() {
                 return Ok(Outcome::Kept);
@@ -338,7 +380,7 @@ mod imp {
             Ok(Outcome::Moved)
         })
         .join()
-        .map_err(|_| "移到回收站时出错了。".to_string())?
+        .map_err(|_| tr!("移到回收站时出错了。", "Something went wrong moving it to the Recycle Bin.").to_string())?
     }
 
     pub fn show(path: &Path) -> Result<(), String> {
@@ -348,7 +390,12 @@ mod imp {
             .raw_arg(quoted)
             .spawn()
             .map(|_| ())
-            .map_err(|e| format!("打不开资源管理器：{e}"))
+            .map_err(|e| {
+                tr!(
+                    format!("打不开资源管理器：{e}"),
+                    format!("Could not open File Explorer: {e}")
+                )
+            })
     }
 
     #[cfg(test)]
@@ -395,14 +442,32 @@ mod tests {
     fn what_may_not_be_moved() {
         assert_eq!(
             why(r"E:\stuff\a.bin").as_deref(),
-            Some("只能移走追踪的目录里的东西。")
+            Some(tr!(
+                "只能移走追踪的目录里的东西。",
+                "Only things inside a tracked folder can be moved."
+            ))
         );
-        assert_eq!(why(r"D:\Projects").as_deref(), Some("这是追踪的目录本身。"));
-        assert_eq!(why(r"C:\").as_deref(), Some("这是追踪的目录本身。"));
-        assert_eq!(why(r"C:\pagefile.sys").as_deref(), Some("这是系统文件。"));
+        assert_eq!(
+            why(r"D:\Projects").as_deref(),
+            Some(tr!(
+                "这是追踪的目录本身。",
+                "This is the tracked folder itself."
+            ))
+        );
+        assert_eq!(
+            why(r"C:\").as_deref(),
+            Some(tr!(
+                "这是追踪的目录本身。",
+                "This is the tracked folder itself."
+            ))
+        );
+        assert_eq!(
+            why(r"C:\pagefile.sys").as_deref(),
+            Some(tr!("这是系统文件。", "This is a system file."))
+        );
         assert_eq!(
             why(r"C:\$Recycle.Bin\S-1-5\x").as_deref(),
-            Some("这是系统文件。")
+            Some(tr!("这是系统文件。", "This is a system file."))
         );
         assert!(why(r"C:\Windows\System32\drivers")
             .unwrap()
@@ -412,16 +477,25 @@ mod tests {
             .contains("系统文件夹"));
         assert_eq!(
             why(r"C:\Users\lin").as_deref(),
-            Some("这是用户文件夹本身。")
+            Some(tr!("这是用户文件夹本身。", "This is a user folder itself."))
         );
-        assert_eq!(why(r"C:\Users").as_deref(), Some("这是用户文件夹本身。"));
+        assert_eq!(
+            why(r"C:\Users").as_deref(),
+            Some(tr!("这是用户文件夹本身。", "This is a user folder itself."))
+        );
         assert_eq!(
             why(r"C:\Users\lin\AppData").as_deref(),
-            Some("DiskDrift 的数据在这里面。")
+            Some(tr!(
+                "DiskDrift 的数据在这里面。",
+                "DiskDrift's own data is in here."
+            ))
         );
         assert_eq!(
             why(r"C:\Users\lin\AppData\Roaming\diskdrift").as_deref(),
-            Some("DiskDrift 的数据在这里面。")
+            Some(tr!(
+                "DiskDrift 的数据在这里面。",
+                "DiskDrift's own data is in here."
+            ))
         );
         // Things that may go.
         assert_eq!(why(r"C:\Users\lin\Downloads\setup.exe"), None);
@@ -474,7 +548,7 @@ mod tests {
         let gone = td.path().join("gone.bin");
         assert_eq!(
             preview(&gone, &roots, &none).refusal.as_deref(),
-            Some("它已经不在了。")
+            Some(tr!("它已经不在了。", "It is not there any more."))
         );
     }
 }

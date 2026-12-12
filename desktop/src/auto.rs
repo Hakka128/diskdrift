@@ -15,6 +15,7 @@ use diskdrift::snapshot::service::SnapshotService;
 use diskdrift::storage::Storage;
 use serde::Serialize;
 
+use crate::lang::tr;
 use crate::lock::WriterLock;
 use crate::messages;
 use crate::overview::{rfc3339_utc, summarize_roots};
@@ -68,7 +69,10 @@ pub fn run(data_dir: &Path, now_ms: i64, patience: Duration) -> RunReport {
     let settings = settings::load(data_dir);
     if !settings.auto_snapshot {
         // A leftover task: the user switched automatic snapshots off.
-        return RunReport::nothing("自动快照是关着的，这次没有拍。");
+        return RunReport::nothing(tr!(
+            "自动快照是关着的，这次没有拍。",
+            "Automatic snapshots are off, so none was taken this time."
+        ));
     }
 
     // Wait for a manual snapshot, clean-up or compaction in the app to end.
@@ -76,14 +80,21 @@ pub fn run(data_dir: &Path, now_ms: i64, patience: Duration) -> RunReport {
     let lock = match WriterLock::acquire_within(data_dir, patience, LOCK_PAUSE) {
         Ok(Some(lock)) => lock,
         Ok(None) => {
-            let mut report = RunReport::nothing("DiskDrift 一直在写数据库，这次没有拍。");
-            report
-                .failed
-                .push((String::new(), "等不到数据库空闲".to_string()));
+            let mut report = RunReport::nothing(tr!(
+                "DiskDrift 一直在写数据库，这次没有拍。",
+                "DiskDrift kept writing to the database, so none was taken this time."
+            ));
+            report.failed.push((
+                String::new(),
+                tr!("等不到数据库空闲", "The database never became free").to_string(),
+            ));
             return report;
         }
         Err(e) => {
-            let mut report = RunReport::nothing("数据目录用不了，这次没有拍。");
+            let mut report = RunReport::nothing(tr!(
+                "数据目录用不了，这次没有拍。",
+                "The data folder cannot be used, so none was taken this time."
+            ));
             report.failed.push((String::new(), e.to_string()));
             return report;
         }
@@ -93,7 +104,10 @@ pub fn run(data_dir: &Path, now_ms: i64, patience: Duration) -> RunReport {
     // snapshots off meanwhile: decide on the settings as they are now.
     let now_ms = now_ms + i64::try_from(waited_since.elapsed().as_millis()).unwrap_or(0);
     if !settings::load(data_dir).auto_snapshot {
-        return RunReport::nothing("自动快照在等待期间被关掉了，这次没有拍。");
+        return RunReport::nothing(tr!(
+            "自动快照在等待期间被关掉了，这次没有拍。",
+            "Automatic snapshots were turned off while waiting, so none was taken this time."
+        ));
     }
 
     // Read the roots after the wait: what the app just recorded counts.
@@ -103,13 +117,19 @@ pub fn run(data_dir: &Path, now_ms: i64, patience: Duration) -> RunReport {
     }) {
         Ok(roots) => roots,
         Err(e) => {
-            let mut report = RunReport::nothing("读不了数据库，这次没有拍。");
+            let mut report = RunReport::nothing(tr!(
+                "读不了数据库，这次没有拍。",
+                "The database cannot be read, so none was taken this time."
+            ));
             report.failed.push((String::new(), messages::describe(&e)));
             return report;
         }
     };
     if roots.is_empty() {
-        return RunReport::nothing("还没有追踪任何目录，这次没有拍。");
+        return RunReport::nothing(tr!(
+            "还没有追踪任何目录，这次没有拍。",
+            "No folder is tracked yet, so none was taken this time."
+        ));
     }
 
     let latest_ms = |root: &crate::overview::RootSummary| {
@@ -267,27 +287,47 @@ pub fn describe(
 
     let problem = match task {
         None if settings.auto_snapshot && !scheduler_answers => Some(
-            "读不了 Windows 的任务计划（任务计划服务可能没有在运行），没法确认自动快照的任务还在不在。"
-                .to_string(),
+            tr!(
+                "读不了 Windows 的任务计划（任务计划服务可能没有在运行），没法确认自动快照的任务还在不在。",
+                "Cannot read Windows Task Scheduler (its service may not be running), so it is unknown whether the automatic snapshot task is still there."
+            )
+            .to_string(),
         ),
         None if settings.auto_snapshot => Some(
-            "任务计划里的自动快照任务不见了（可能被手动删掉了），所以现在不会自动拍。再打开一次开关会重新创建。"
-                .to_string(),
+            tr!(
+                "任务计划里的自动快照任务不见了（可能被手动删掉了），所以现在不会自动拍。再打开一次开关会重新创建。",
+                "The automatic snapshot task is gone from Task Scheduler (perhaps deleted by hand), so no snapshots are taken automatically now. Turning the switch on again creates it again."
+            )
+            .to_string(),
         ),
         None => None,
         Some(task) if !task.enabled => {
-            Some("自动快照任务在 Windows 的任务计划里被停用了，所以现在不会自动拍。再打开一次开关会重新启用。".to_string())
+            Some(tr!(
+                "自动快照任务在 Windows 的任务计划里被停用了，所以现在不会自动拍。再打开一次开关会重新启用。",
+                "The automatic snapshot task was disabled in Windows Task Scheduler, so no snapshots are taken automatically now. Turning the switch on again enables it again."
+            ).to_string())
         }
-        Some(task) if !task.runs(program, data_dir) => Some(format!(
-            "自动快照任务指向的是另一个位置的程序或数据：{}，数据 {}。再保存一次设置会改成现在这个。",
-            task.command,
-            task.data_dir_argument().unwrap_or_else(|| "（没有指定）".to_string())
-        )),
+        Some(task) if !task.runs(program, data_dir) => {
+            let command = &task.command;
+            let data = task
+                .data_dir_argument()
+                .unwrap_or_else(|| tr!("（没有指定）", "(none given)").to_string());
+            Some(tr!(
+                format!("自动快照任务指向的是另一个位置的程序或数据：{command}，数据 {data}。再保存一次设置会改成现在这个。"),
+                format!("The automatic snapshot task points at a program or data somewhere else: {command}, data {data}. Saving the settings again points it here.")
+            ))
+        }
         Some(task) if task.schedule.is_none() => {
-            Some("自动快照任务的时间在任务计划里被改成了这里选不了的样子。再保存一次设置会改回每天或每周。".to_string())
+            Some(tr!(
+                "自动快照任务的时间在任务计划里被改成了这里选不了的样子。再保存一次设置会改回每天或每周。",
+                "The automatic snapshot task's schedule was changed in Task Scheduler to something this app cannot show. Saving the settings again sets it back to daily or weekly."
+            ).to_string())
         }
         Some(_) if !settings.auto_snapshot => {
-            Some("自动快照任务还在任务计划里，但设置里是关着的，到点会直接跳过。再打开一次开关会对上。".to_string())
+            Some(tr!(
+                "自动快照任务还在任务计划里，但设置里是关着的，到点会直接跳过。再打开一次开关会对上。",
+                "The automatic snapshot task is still in Task Scheduler, but automatic snapshots are off in the settings, so each run is skipped. Turning the switch on again makes them agree."
+            ).to_string())
         }
         Some(_) => None,
     };
