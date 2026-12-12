@@ -195,6 +195,123 @@ fn scoped_top_supports_since() {
     assert_eq!(report.after.id, 3);
 }
 
+// ─── select_pair_for_root: a named root, not the most recent one ─────────
+
+fn save_other_root(storage: &mut Storage, root: &str, created_ms: i64) -> i64 {
+    let input = NewSnapshot {
+        created_at_ms: created_ms,
+        root_path: root.to_string(),
+        total_size: 1,
+        file_count: 0,
+        dir_count: 0,
+        scan_duration_ms: 0,
+        skipped_count: 0,
+        entries: vec![],
+    };
+    storage.save_snapshot(&input).unwrap()
+}
+
+/// `seeded()` (R: ids 1-3) plus one newer snapshot of another root (id 4), so
+/// R is no longer the most recently snapshotted root.
+fn seeded_with_newer_other_root() -> (TempDir, Storage) {
+    let (td, mut storage) = seeded();
+    let latest_r = storage.latest_snapshot().unwrap().unwrap();
+    save_other_root(&mut storage, "R2", latest_r.created_at_ms + 3_600_000);
+    (td, storage)
+}
+
+#[test]
+fn for_root_since_selects_within_the_named_root() {
+    let (_td, storage) = seeded_with_newer_other_root();
+    let since = DiffSelection::Since {
+        duration: diskdrift::since::DurationSecs(90 * 60),
+    };
+
+    // The global selection follows the latest root (R2, a single snapshot).
+    assert!(diff::select_pair(&storage, since).is_err());
+
+    // The root-aware one compares R against itself: id2 → id3.
+    let pair = diff::select_pair_for_root(&storage, ROOT, since).unwrap();
+    assert_eq!(pair.before.id, 2);
+    assert_eq!(pair.after.id, 3);
+    assert_eq!(pair.after.root_path, ROOT);
+    let info = since_of(&pair);
+    assert!(!info.used_earliest);
+    assert_eq!(
+        info.requested_target_ms,
+        pair.after.created_at_ms - 90 * 60_000
+    );
+}
+
+#[test]
+fn for_root_since_falls_back_to_that_roots_earliest() {
+    let (_td, storage) = seeded_with_newer_other_root();
+    let pair = diff::select_pair_for_root(
+        &storage,
+        ROOT,
+        DiffSelection::Since {
+            duration: diskdrift::since::DurationSecs(30 * 86_400),
+        },
+    )
+    .unwrap();
+    assert_eq!(pair.before.id, 1);
+    assert_eq!(pair.after.id, 3);
+    assert!(since_of(&pair).used_earliest);
+}
+
+#[test]
+fn for_root_default_uses_the_named_roots_latest_two() {
+    let (_td, storage) = seeded_with_newer_other_root();
+    let pair = diff::select_pair_for_root(&storage, ROOT, DiffSelection::Default).unwrap();
+    assert_eq!(pair.before.id, 2);
+    assert_eq!(pair.after.id, 3);
+    assert!(pair.since.is_none());
+
+    // R2 has a single snapshot: not enough to compare.
+    let err = diff::select_pair_for_root(&storage, "R2", DiffSelection::Default).unwrap_err();
+    assert!(err.to_string().contains("two snapshots"), "msg: {err}");
+}
+
+#[test]
+fn for_root_explicit_requires_ids_of_the_named_root() {
+    let (_td, mut storage) = seeded_with_newer_other_root();
+    let r2_second = save_other_root(&mut storage, "R2", 1_900_000_000_000);
+
+    let pair =
+        diff::select_pair_for_root(&storage, ROOT, DiffSelection::Explicit { from: 1, to: 3 })
+            .unwrap();
+    assert_eq!((pair.before.id, pair.after.id), (1, 3));
+
+    // Both ids share a root, but it is not the one asked for.
+    let err = diff::select_pair_for_root(
+        &storage,
+        ROOT,
+        DiffSelection::Explicit {
+            from: 4,
+            to: r2_second,
+        },
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("different roots"), "msg: {err}");
+}
+
+#[test]
+fn for_root_unknown_root_is_a_friendly_error() {
+    let (_td, storage) = seeded();
+    let err = diff::select_pair_for_root(
+        &storage,
+        "nowhere",
+        DiffSelection::Since {
+            duration: diskdrift::since::DurationSecs(3600),
+        },
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("no snapshots"), "msg: {err}");
+
+    let err = diff::select_pair_for_root(&storage, "nowhere", DiffSelection::Default).unwrap_err();
+    assert!(err.to_string().contains("only 0 available"), "msg: {err}");
+}
+
 #[test]
 fn since_returns_clear_error_when_equal_to_latest_only() {
     let td = TempDir::new().unwrap();

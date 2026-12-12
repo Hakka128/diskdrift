@@ -237,13 +237,39 @@ pub fn merge_children_deltas(
 pub fn select_pair(storage: &Storage, selection: DiffSelection) -> Result<SelectedPair> {
     match selection {
         DiffSelection::Explicit { from, to } => {
-            let before = storage
-                .get_snapshot(from)?
-                .ok_or(DiskDriftError::SnapshotNotFound(from))?;
-            let after = storage
-                .get_snapshot(to)?
-                .ok_or(DiskDriftError::SnapshotNotFound(to))?;
-            if !paths_equal(Path::new(&before.root_path), Path::new(&after.root_path)) {
+            let (before, after) = explicit_pair(storage, from, to)?;
+            Ok(SelectedPair {
+                before,
+                after,
+                since: None,
+            })
+        }
+        DiffSelection::Default | DiffSelection::Since { .. } => {
+            let latest = storage
+                .latest_snapshot()?
+                .ok_or(DiskDriftError::NoSnapshots)?;
+            select_pair_for_root(storage, &latest.root_path, selection)
+        }
+    }
+}
+
+/// Like [`select_pair`], but for one tracked root instead of the most
+/// recently snapshotted one. `root` must be the stored `root_path` spelling
+/// (as listed by [`Storage::list_snapshots`]).
+///
+/// - `Default`: the two latest snapshots of `root`.
+/// - `Since { duration }`: `root`'s latest snapshot as `after`, with the same
+///   at-or-before / earliest-fallback rule as [`select_pair`].
+/// - `Explicit`: both ids must exist and belong to `root`.
+pub fn select_pair_for_root(
+    storage: &Storage,
+    root: &str,
+    selection: DiffSelection,
+) -> Result<SelectedPair> {
+    match selection {
+        DiffSelection::Explicit { from, to } => {
+            let (before, after) = explicit_pair(storage, from, to)?;
+            if !paths_equal(Path::new(&after.root_path), Path::new(root)) {
                 return Err(DiskDriftError::CrossRootDiff);
             }
             Ok(SelectedPair {
@@ -253,14 +279,10 @@ pub fn select_pair(storage: &Storage, selection: DiffSelection) -> Result<Select
             })
         }
         DiffSelection::Default => {
-            let latest = storage
-                .latest_snapshot()?
-                .ok_or(DiskDriftError::NoSnapshots)?;
-            let root = latest.root_path.clone();
-            let snaps = storage.get_latest_snapshots_for_root(&root, 2)?;
+            let snaps = storage.get_latest_snapshots_for_root(root, 2)?;
             if snaps.len() < 2 {
                 return Err(DiskDriftError::NotEnoughSnapshots {
-                    root,
+                    root: root.to_string(),
                     count: snaps.len() as u64,
                 });
             }
@@ -273,9 +295,11 @@ pub fn select_pair(storage: &Storage, selection: DiffSelection) -> Result<Select
         }
         DiffSelection::Since { duration } => {
             let latest = storage
-                .latest_snapshot()?
+                .get_latest_snapshots_for_root(root, 1)?
+                .into_iter()
+                .next()
                 .ok_or(DiskDriftError::NoSnapshots)?;
-            let root = latest.root_path.clone();
+            let root = root.to_string();
             let requested_target_ms = latest.created_at_ms.saturating_sub(duration.as_ms());
 
             // Strictly at-or-before the target; ties break toward the smallest
@@ -309,4 +333,22 @@ pub fn select_pair(storage: &Storage, selection: DiffSelection) -> Result<Select
             })
         }
     }
+}
+
+/// Load an explicit `(from, to)` pair, rejecting ids from different roots.
+fn explicit_pair(
+    storage: &Storage,
+    from: i64,
+    to: i64,
+) -> Result<(SnapshotRecord, SnapshotRecord)> {
+    let before = storage
+        .get_snapshot(from)?
+        .ok_or(DiskDriftError::SnapshotNotFound(from))?;
+    let after = storage
+        .get_snapshot(to)?
+        .ok_or(DiskDriftError::SnapshotNotFound(to))?;
+    if !paths_equal(Path::new(&before.root_path), Path::new(&after.root_path)) {
+        return Err(DiskDriftError::CrossRootDiff);
+    }
+    Ok((before, after))
 }
