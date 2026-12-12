@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-12
+
+Scans read the NTFS volume index, and the desktop app can too after one
+permission; the space page drills down and moves things to the Recycle Bin;
+the app comes in English and in a dark theme. The database schema moves to
+version 5: once this version has opened a database, 0.3.x can no longer
+open it.
+
 ### Added
 
 - Scans read the NTFS volume index (the MFT) when they can: on Windows,
@@ -44,11 +52,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   item too big for the Recycle Bin.
 - Desktop app: an opening animation (2.5 s; a click or a key skips it) each
   time the window opens at start-up, and a first run of one page per step:
-  hello, fast scans, the directory to track and its first snapshot, and
-  whether to take one every day.
+  the language, fast scans, the directory to track and its first snapshot,
+  and whether to take one every day.
 - Desktop app: someone who used an older version sees, once, a guide with
-  only the new settings that apply (fast scans not set up, daily snapshots
-  off), one page each; skipping it counts as seen.
+  only the new settings that apply (the language, fast scans not set up,
+  daily snapshots off), one page each; skipping it counts as seen.
+- Desktop app: English. The interface, its messages, the tray menu and the
+  installer come in Simplified Chinese or English, following Windows unless
+  chosen otherwise on the first run or in 设置 › 外观与语言 (Settings ›
+  Appearance and language). A check in CI fails when any text has no
+  English.
+- Desktop app: a dark theme. Light, dark, or as Windows is (the default), in
+  the same panel.
+- Desktop app: a tracked directory can be removed, from its ⋯ menu in the
+  settings. A confirmation says how many snapshots go and about how much of
+  the database they take; then exactly those snapshots are deleted, and
+  nothing at all if one was taken meanwhile. Never the last tracked
+  directory, never a file.
+- Desktop app, 空间占用: a 返回上一级 (up one level) button beside the trail;
+  Alt+Up and Backspace do the same.
+- Desktop app: 快照 and 目录下钻 can switch the tracked directory, like 概览
+  and 空间占用.
 
 ### Changed
 
@@ -59,6 +83,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   like the latest one: the first snapshot after a switch starts the
   comparison over instead of showing those folders as growth. `snapshot`
   says which way it read the tree, and its JSON report gains `scan_method`.
+- Desktop app: the time of the automatic snapshot is picked in a 24-hour
+  field (hours, and minutes in fives) instead of the system's time control,
+  which showed AM/PM; the retention day counts get − and + buttons.
 - Snapshots record more of the largest files: besides the 200 largest of
   the whole tree, the 10 largest below every directory of at least 100 MiB,
   so a directory deep in the tree has its own list. On a 480 GB system
@@ -252,7 +279,8 @@ Initial public release.
 - Local-first: no network, no telemetry, no cloud, no accounts.
 - Excludes its own data directory from scans; never deletes user files.
 
-[Unreleased]: https://github.com/Hakka128/diskdrift/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Hakka128/diskdrift/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Hakka128/diskdrift/releases/tag/v0.4.0
 [0.3.0]: https://github.com/Hakka128/diskdrift/releases/tag/v0.3.0
 [0.2.1]: https://github.com/Hakka128/diskdrift/releases/tag/v0.2.1
 [0.2.0]: https://github.com/Hakka128/diskdrift/releases/tag/v0.2.0

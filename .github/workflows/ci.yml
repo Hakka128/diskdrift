@@ -29,6 +29,10 @@ jobs:
       - name: Format check (CLI and desktop app)
         run: cargo fmt --all --check
 
+      # Every piece of the desktop interface has its English (desktop/ui/i18n.js).
+      - name: Desktop app translations
+        run: node desktop/scripts/check-i18n.mjs
+
       - name: Clippy (all targets, -D warnings)
         run: cargo clippy --all-targets --all-features -- -D warnings
 

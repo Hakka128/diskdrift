@@ -31,6 +31,11 @@
   --ink-wash-strong: rgba(24, 23, 22, 0.14);
   --shadow: rgba(24, 23, 22, 0.12);
   --scrollbar: #C9C5B9;
+  --danger: #AD4F2F;          /* the button that deletes or moves away */
+  --danger-hover: #96432A;
+  --on-danger: #FFFFFF;
+  --backdrop: rgba(24, 23, 22, 0.38);
+  --modal-shadow: rgba(24, 23, 22, 0.28);
   --close-hover: #C42B1C;     /* the Windows close-button red */
   --close-active: #A92316;
   --on-close: #FFFFFF;
@@ -40,6 +45,47 @@
   --font-body: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;
   --font-serif: Georgia, 'Songti SC', SimSun, serif;
   --font-mono: 'Cascadia Mono', Consolas, monospace;
+  color-scheme: light;
+}
+
+/* The dark theme: the same warm palette, at night. The sidebar is the
+   darkest, cards sit a step above the page, and the light ink takes the
+   place of the dark one (so primary buttons turn light with dark text). */
+:root[data-theme="dark"] {
+  --ground: #1B1A18;
+  --card: #24221F;
+  --sidebar: #141311;
+  --ink: #EEEBE3;
+  --ink-2: #BEBAAF;
+  --ink-3: #8E8A80;
+  --line: #35322E;
+  --line-soft: #2E2B28;
+  --control-line: #4A4641;
+  --input-line: #6B675F;
+  --grow-text: #E8906C;
+  --grow-bar: #D6734F;
+  --bar-quiet: #5E5A53;
+  --shrink: #82AEDA;
+  --added-bg: #3A2620;
+  --added-ink: #F2B497;
+  --tile-grow-3: #7A3E2A;
+  --tile-grow-2: #5A3427;
+  --tile-grow-1: #3E2C25;
+  --tile-shrink-2: #2C4560;
+  --tile-shrink-1: #283746;
+  --tile-flat: #2C2A26;
+  --removed-bg: #22344A;
+  --removed-ink: #A9CBEB;
+  --ink-hover: #D6D2C8;
+  --ink-wash: rgba(238, 235, 227, 0.08);
+  --ink-wash-strong: rgba(238, 235, 227, 0.14);
+  --shadow: rgba(0, 0, 0, 0.45);
+  --scrollbar: #4A4641;
+  --danger: #B9532F;
+  --danger-hover: #A44827;
+  --backdrop: rgba(0, 0, 0, 0.55);
+  --modal-shadow: rgba(0, 0, 0, 0.5);
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -176,7 +222,9 @@ button:not(:disabled) { cursor: pointer; }
 .view { flex: 1 0 auto; display: flex; flex-direction: column; }
 .stack { flex: 1 0 auto; display: flex; flex-direction: column; gap: 28px; transition: opacity 0.15s; }
 /* Dim while a comparison is being read; the delay keeps fast loads from flickering. */
-.stack.is-busy { opacity: 0.5; transition-delay: 0.12s; }
+.stack.is-busy, .view-toolbar.is-busy { opacity: 0.5; transition-delay: 0.12s; }
+/* A toolbar above a page's notice or content. */
+.view-toolbar { margin-bottom: 28px; transition: opacity 0.15s; }
 
 .page-title { margin: 0; font-size: clamp(36px, 4.4vw, 48px); line-height: 1.15; font-weight: 600; }
 .lead {
@@ -617,6 +665,11 @@ button:not(:disabled) { cursor: pointer; }
 .segmented-start { align-self: flex-start; }
 .segmented button:disabled { color: var(--ink-3); }
 .segmented button:disabled:hover { background: transparent; }
+.lang-anchor { align-self: flex-start; }
+/* English needs a space where Chinese runs on after its full stop. */
+:lang(en) #st-to-snapshots { margin-left: 0.3em; }
+.lang-menu { min-width: 260px; }
+
 /* The time of the automatic snapshot: a 24-hour field and its two columns. */
 .time-anchor { align-self: flex-start; }
 .time-field {
@@ -787,7 +840,7 @@ button:not(:disabled) { cursor: pointer; }
   border-radius: 10px;
   background: var(--card);
   color: var(--ink-2);
-  box-shadow: 0 12px 32px rgba(24, 23, 22, 0.16);
+  box-shadow: 0 12px 32px var(--shadow);
 }
 .fast-hint[data-state="refused"] { border-color: var(--grow-bar); color: var(--ink); }
 .fast-hint-icon {
@@ -839,10 +892,10 @@ button:not(:disabled) { cursor: pointer; }
   border-radius: 14px;
   background: var(--card);
   color: var(--ink);
-  box-shadow: 0 24px 60px rgba(24, 23, 22, 0.28);
+  box-shadow: 0 24px 60px var(--modal-shadow);
 }
 .modal[open] { display: flex; flex-direction: column; gap: 18px; }
-.modal::backdrop { background: rgba(24, 23, 22, 0.38); }
+.modal::backdrop { background: var(--backdrop); }
 .modal-head { display: flex; align-items: center; gap: 14px; }
 .modal-icon { flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 999px; background: var(--sidebar); }
 .modal-icon-danger { background: var(--added-bg); color: var(--grow-text); }
@@ -852,8 +905,8 @@ button:not(:disabled) { cursor: pointer; }
 .modal-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
 .facts-small { font-size: 14px; gap: 8px 18px; }
 .recycle-where { font-size: 13px; overflow-wrap: anywhere; }
-.btn-danger { border: 0; background: var(--grow-text); color: #FFFFFF; }
-.btn-danger:hover:not(:disabled) { background: #96432A; }
+.btn-danger { border: 0; background: var(--danger); color: var(--on-danger); }
+.btn-danger:hover:not(:disabled) { background: var(--danger-hover); }
 
 /* The opening animation. */
 .splash {

@@ -17,6 +17,7 @@ async function loadInspect({ quiet = false } = {}) {
   const seq = ++state.drillSeq;
   const asked = state.inspectPath;
   if (!quiet) $('in-content').classList.add('is-busy');
+  if (!quiet) $('in-toolbar').classList.add('is-busy');
   try {
     const drill = await tauri.core.invoke('inspect', { ...comparisonArgs(), path: asked });
     if (seq !== state.drillSeq) return;
@@ -27,7 +28,7 @@ async function loadInspect({ quiet = false } = {}) {
       // The backend shows the root when the directory asked for is in
       // neither compared snapshot.
       if (asked && drill.path !== asked) {
-        showBanner('ok', `${asked} 不在这次对比的两张快照里，已回到根目录。`);
+        showBanner('ok', t('{path} 不在这次对比的两张快照里，已回到根目录。', { path: asked }));
       }
       state.inspectPath = drill.path === drill.root ? null : drill.path;
     }
@@ -36,6 +37,7 @@ async function loadInspect({ quiet = false } = {}) {
     state.drillError = String(err);
   }
   $('in-content').classList.remove('is-busy');
+  $('in-toolbar').classList.remove('is-busy');
   renderInspect();
 }
 
@@ -46,25 +48,34 @@ function renderInspect() {
   if (state.drillError) {
     notice = state.drillError;
   } else if (!drill) {
-    notice = '还没有快照。';
+    notice = t('还没有快照。');
   } else if (!comparison) {
-    notice = `${drill.root} 只有一张快照，还比不出变化。再拍一张之后，这里可以一层一层看是哪个子目录在变。`;
+    notice = t('{root} 只有一张快照，还比不出变化。再拍一张之后，这里可以一层一层看是哪个子目录在变。', {
+      root: drill.root,
+    });
   }
   $('in-notice').hidden = !notice;
   $('in-notice-text').textContent = notice;
   $('in-content').hidden = Boolean(notice);
+  // The root switcher stays while there is a root, comparable or not.
+  $('in-toolbar').hidden = !drill || Boolean(state.drillError);
+  $('in-pair-button').parentElement.hidden = !comparison;
+  $('in-open').hidden = !comparison;
+  if (drill) renderRootButton('in', drill.root);
   if (notice) return;
 
   const now = new Date();
   const report = comparison.report;
-  renderRootButton('in', drill.root);
   renderCrumbs(drill);
-  $('in-pair-label').textContent =
-    `对比 #${report.before.snapshot_id}（${formatDay(report.before.created_at, now)}）` +
-    `→ #${report.after.snapshot_id}（${formatDay(report.after.created_at, now)}）`;
+  $('in-pair-label').textContent = t('对比 #{a}（{dayA}）→ #{b}（{dayB}）', {
+    a: report.before.snapshot_id,
+    dayA: formatDay(report.before.created_at, now),
+    b: report.after.snapshot_id,
+    dayB: formatDay(report.after.created_at, now),
+  });
 
   const covered = describeWindow(report.before.created_at, report.after.created_at, comparison.since, now);
-  $('in-caption').textContent = `这个目录 · ${covered}`;
+  $('in-caption').textContent = t('这个目录 · {covered}', { covered });
   renderDeltaTitle($('in-title'), report.target_delta_bytes);
   renderDrillSummary(drill, report);
   renderSizeChart(comparison, now);
@@ -109,25 +120,26 @@ function renderDrillSummary(drill, report) {
   const after = formatSize(report.target_after_bytes);
   const parts = [];
   if (delta > 0) {
-    parts.push(before === after ? `现在 ${after}` : `从 ${before} 增长到 ${after}`);
+    parts.push(before === after ? t('现在 {size}', { size: after }) : t('从 {before} 增长到 {after}', { before, after }));
   } else if (delta < 0) {
-    parts.push(before === after ? `现在 ${after}` : `从 ${before} 减少到 ${after}`);
+    parts.push(before === after ? t('现在 {size}', { size: after }) : t('从 {before} 减少到 {after}', { before, after }));
   } else {
-    parts.push(`还是 ${after}`);
+    parts.push(t('还是 {after}', { after }));
   }
 
   // The child that moved the same way as the directory, by the most.
   const top = report.contributors.find((entry) => Math.sign(entry.delta_bytes) === Math.sign(delta));
   if (top && delta !== 0) {
+    const size = { size: formatSize(Math.abs(top.delta_bytes)) };
     parts.push(
-      '，其中 ',
+      t('，其中 '),
       dirName(top.path, drill.path, { removed: top.state === 'removed', className: 'summary-name' }),
-      ` 一个子目录就${delta > 0 ? '多' : '少'}了 ${formatSize(Math.abs(top.delta_bytes))}`,
+      delta > 0 ? t(' 一个子目录就多了 {size}', size) : t(' 一个子目录就少了 {size}', size),
     );
   } else if (delta === 0 && report.contributors.length) {
-    parts.push('，里面有增有减，正好抵消');
+    parts.push(t('，里面有增有减，正好抵消'));
   }
-  parts.push('。');
+  parts.push(t('。'));
   $('in-summary').replaceChildren(...parts);
 }
 
@@ -149,9 +161,9 @@ function renderSizeChart(comparison, now) {
   }
   const span = max - base;
 
-  let caption = `每次快照时这个目录的大小（${UNITS[unit]}）`;
+  let caption = t('每次快照时这个目录的大小（{unit}）', { unit: UNITS[unit] });
   if (comparison.total_points > points.length) {
-    caption += ` · 只画最近 ${points.length} 次，这段时间共 ${comparison.total_points} 次`;
+    caption += t(' · 只画最近 {shown} 次，这段时间共 {total} 次', { shown: points.length, total: comparison.total_points });
   }
   $('in-chart-caption').textContent = caption;
 
@@ -174,7 +186,7 @@ function renderSizeChart(comparison, now) {
         'div',
         {
           class: 'size-col',
-          title: `快照 #${point.snapshot_id} · ${formatWhen(point.created_at, now)}\n${formatSize(point.size_bytes)}`,
+          title: `${t('快照 #{id} · {when}', { id: point.snapshot_id, when: formatWhen(point.created_at, now) })}\n${formatSize(point.size_bytes)}`,
         },
         el('div', { class: `size-value ${latest ? `is-latest ${tone}` : ''}`, text: label(point.size_bytes) }),
         bar,
@@ -183,15 +195,15 @@ function renderSizeChart(comparison, now) {
   );
   chart.setAttribute(
     'aria-label',
-    `${points.length} 次快照的大小：` +
-      points.map((p) => `${formatWhen(p.created_at, now)} ${formatSize(p.size_bytes)}`).join('，'),
+    t('{n} 次快照的大小：', { n: points.length }) +
+      points.map((p) => `${formatWhen(p.created_at, now)} ${formatSize(p.size_bytes)}`).join(t('，')),
   );
 
   const first = points[0];
   const last = points[points.length - 1];
   $('in-chart-foot').replaceChildren(
     el('span', { text: first ? formatDay(first.created_at, now) : '' }),
-    el('span', { text: base > 0 ? `柱高从 ${formatSize(base)} 起算` : '' }),
+    el('span', { text: base > 0 ? t('柱高从 {size} 起算', { size: formatSize(base) }) : '' }),
     el('span', { text: last && points.length > 1 ? formatDay(last.created_at, now) : '' }),
   );
 }
@@ -209,11 +221,11 @@ function renderDrillRows(drill, report) {
     const fill = el('div', { class: `fill ${tone}` });
     fill.style.width = `${Math.max(2, Math.round((Math.abs(entry.delta_bytes) / biggest) * 100))}%`;
 
-    let status = el('td', { class: 'state', text: '有变化' });
+    let status = el('td', { class: 'state', text: t('有变化') });
     if (entry.state === 'added') {
-      status = el('td', { class: 'state' }, el('span', { class: 'pill pill-added', text: '新增' }));
+      status = el('td', { class: 'state' }, el('span', { class: 'pill pill-added', text: t('新增') }));
     } else if (entry.state === 'removed') {
-      status = el('td', { class: 'state' }, el('span', { class: 'pill pill-removed', text: '已删除' }));
+      status = el('td', { class: 'state' }, el('span', { class: 'pill pill-removed', text: t('已删除') }));
     }
 
     const name = dirName(entry.path, drill.path, { removed: entry.state === 'removed' });
@@ -240,7 +252,7 @@ function renderDrillRows(drill, report) {
     el(
       'tr',
       null,
-      el('th', { scope: 'row', class: 'plain', text: '直接放在这个目录里的文件' }),
+      el('th', { scope: 'row', class: 'plain', text: t('直接放在这个目录里的文件') }),
       dash(),
       dash(),
       dash(),
@@ -250,12 +262,16 @@ function renderDrillRows(drill, report) {
   rows.replaceChildren(...built);
 
   more.hidden = entries.length <= TABLE_PREVIEW_ROWS;
-  more.textContent = state.drillExpanded ? '只看前几个' : `显示全部 ${entries.length} 个子目录`;
+  more.textContent = state.drillExpanded
+    ? t('只看前几个')
+    : t('显示全部 {n} 个子目录', { n: entries.length });
 
   const total = report.target_delta_bytes;
   const totalTone = total > 0 ? 'grow' : total < 0 ? 'shrink' : '';
   const label =
-    drill.path === drill.root ? '整个根目录' : `整个 ${drill.path.split(/[\\/]+/).filter(Boolean).pop()} 目录`;
+    drill.path === drill.root
+      ? t('整个根目录')
+      : t('整个 {name} 目录', { name: drill.path.split(/[\\/]+/).filter(Boolean).pop() });
   $('in-total').replaceChildren(
     el(
       'tr',
@@ -276,7 +292,7 @@ function openPairMenu() {
     const item = el(
       'button',
       { type: 'button', class: 'menu-item', role: 'menuitemradio', 'aria-checked': String(range.id === chosen) },
-      el('span', { text: `过去 ${range.words}` }),
+      el('span', { text: t('过去 {words}', { words: t(range.words) }) }),
     );
     item.addEventListener('click', () => {
       closeMenus();
@@ -287,8 +303,8 @@ function openPairMenu() {
   const custom = el(
     'button',
     { type: 'button', class: 'menu-item', role: 'menuitemradio', 'aria-checked': String(chosen === 'custom') },
-    el('span', { text: '自选两个快照…' }),
-    el('span', { class: 'menu-item-sub', text: '到快照页勾选两个' }),
+    el('span', { text: t('自选两个快照…') }),
+    el('span', { class: 'menu-item-sub', text: t('到快照页勾选两个') }),
   );
   custom.addEventListener('click', () => showView('snapshots'));
   openMenu($('in-pair-button'), $('in-pair-menu'), [...items, el('div', { class: 'menu-sep' }), custom]);

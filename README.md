@@ -196,7 +196,7 @@ database: an overview of what grew and shrank, a directory drill-down, the
 snapshot list with clean-up and compaction, and settings. It can take
 snapshots automatically through Windows Task Scheduler and can sit in the
 tray; both are off until you switch them on. Its interface is in Simplified
-Chinese for now.
+Chinese or English, light or dark.
 
 To install it, download `DiskDrift_<version>_x64-setup.exe` from the
 [Releases](https://github.com/Hakka128/diskdrift/releases) page (v0.2.0 or
@@ -207,9 +207,11 @@ SHA-256.
 
 Using it (the labels in quotes are the app's own):
 
-- **First run**: pick a folder (your user folder, the whole system drive, or
-  another one), take the first snapshot, and optionally tick "每天自动拍一张"
-  (a daily automatic snapshot).
+- **First run**: choose the language, turn on fast scans if you like
+  (Windows asks once for administrator rights; a whole system drive then
+  takes seconds), pick a folder (your user folder, the whole system drive,
+  or another one), take the first snapshot, and optionally switch on
+  "每天自动拍一张" / "Take a snapshot every day".
 - **磁盘 (Drives)**: every drive's size and free space, and for the one
   filling up fastest, a free-space line and the day it will be full at the
   recent rate.
@@ -218,20 +220,26 @@ Using it (the labels in quotes are the app's own):
   Click a directory to drill into it.
 - **空间占用 (Space usage)**: a treemap of what takes the room now, each
   tile tinted by how it changed over the last 7 or 30 days, and the largest
-  files.
+  files. Click a tile to go into it, "返回上一级" / "Up one level" to come
+  back. Right-click a tile or a file to show it in File Explorer, copy its
+  path, or move it to the Recycle Bin (after a confirmation; never a
+  permanent delete).
 - **目录下钻 (Drill-down)**: which subdirectory changed, level by level, with
   the directory's size at each snapshot.
 - **快照 (Snapshots)**: every snapshot; tick two to compare them; clean up old
   ones by a retention policy you set (previewed, then confirmed); compact the
   database.
-- **设置 (Settings)**: the tracked directories, each with its own "自动拍"
-  (automatic) switch; automatic snapshots daily or weekly at a time you pick,
-  run by Windows Task Scheduler so the app need not be open; the tray and
-  start with Windows; where the data lives.
+- **设置 (Settings)**: fast scans; the tracked directories, each with its
+  own "自动拍" (automatic) switch and a ⋯ menu that can remove it (its
+  snapshots are deleted after a confirmation; your files are not touched);
+  automatic snapshots daily or weekly at a time you pick, run by Windows
+  Task Scheduler so the app need not be open; the theme and the language;
+  the tray and start with Windows; where the data lives.
 
-Upgrading: run the new installer. When it asks, choose "请勿卸载" (do not
-uninstall); "安装前卸载" (uninstall first) switches automatic snapshots and
-start with Windows off, and you have to switch them on again in the settings.
+Upgrading: run the new installer. When it asks, choose "Do not uninstall"
+("请勿卸载" in the Chinese installer); "Uninstall before installing" ("安装前卸载")
+switches automatic snapshots and start with Windows off, and you have to
+switch them on again in the settings.
 Uninstalling removes the program, the start-up entry and the scheduled task,
 and keeps the snapshot database, which the CLI shares.
 
@@ -324,9 +332,14 @@ runs as a portability/compatibility check.
 - **v0.2.1**: fixes from an external code audit (clean-up,
   case-only renames on Windows, the desktop app's automatic snapshots),
   updated SQLite and serde_json, CI for the desktop app.
-- **v0.3.0 (this release)**: the desktop app's drives page (free-space trend
-  and "full in N days") and space usage page (a change-tinted treemap and
-  the largest files); snapshots record volume space and the largest files.
+- **v0.3.0**: the desktop app's drives page (free-space trend and "full in N
+  days") and space usage page (a change-tinted treemap and the largest
+  files); snapshots record volume space and the largest files.
+- **v0.4.0 (this release)**: scans read the NTFS volume index (seconds for a
+  whole drive), including the desktop app's fast scans after one permission;
+  the space page drills down in place and can move things to the Recycle
+  Bin; English and a dark theme; a first run of one page per step; removing
+  a tracked folder.
 - Next: notifications when something grows fast or a drive is nearly full;
   automatic, opt-in snapshot retention; opt-in file-level attribution for small directories; more `--since`
   units; scheduled retention (explicit, user-approved); Windows

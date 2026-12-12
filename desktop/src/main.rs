@@ -845,6 +845,8 @@ struct Appearance {
     language: &'static str,
     /// What the setting means here now: `zh` or `en`.
     lang: &'static str,
+    /// The system's own language, for "follow the system (…)".
+    system_lang: &'static str,
 }
 
 fn appearance_of(settings: &settings::Settings) -> Appearance {
@@ -852,6 +854,7 @@ fn appearance_of(settings: &settings::Settings) -> Appearance {
         theme: settings.theme.as_str(),
         language: settings.language.as_str(),
         lang: lang::resolve(settings.language).code(),
+        system_lang: lang::system().code(),
     }
 }
 
