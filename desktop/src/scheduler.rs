@@ -149,7 +149,7 @@ pub fn task_arguments(data_dir: &Path) -> String {
     )
 }
 
-fn xml_escape(text: &str) -> String {
+pub(crate) fn xml_escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -157,7 +157,7 @@ fn xml_escape(text: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-fn xml_unescape(text: &str) -> String {
+pub(crate) fn xml_unescape(text: &str) -> String {
     text.replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
@@ -223,7 +223,7 @@ pub fn task_xml(program: &Path, data_dir: &Path, schedule: Schedule) -> String {
 }
 
 /// The text between `<name>` and `</name>`, first occurrence.
-fn element<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
+pub(crate) fn element<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
     let open = format!("<{name}>");
     let close = format!("</{name}>");
     let start = xml.find(&open)? + open.len();
@@ -330,6 +330,10 @@ pub fn remove() -> io::Result<()> {
     imp::remove()
 }
 
+/// Text that `schtasks` printed, whatever encoding it chose.
+#[cfg(windows)]
+pub(crate) use imp::decode as decode_output;
+
 #[cfg(not(windows))]
 mod imp {
     use super::*;
@@ -396,7 +400,7 @@ mod imp {
     /// `schtasks` writes UTF-16 with a byte-order mark when it can; into a
     /// pipe it writes the console's (OEM) code page, GBK on a Chinese Windows,
     /// so a Chinese path only reads right when decoded with that.
-    fn decode(bytes: &[u8]) -> String {
+    pub(crate) fn decode(bytes: &[u8]) -> String {
         if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
             let (pairs, _) = rest.as_chunks::<2>();
             let units: Vec<u16> = pairs.iter().map(|pair| u16::from_le_bytes(*pair)).collect();

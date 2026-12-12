@@ -112,23 +112,45 @@ pub fn run(data_dir: &Path, now_ms: i64, patience: Duration) -> RunReport {
         return RunReport::nothing("还没有追踪任何目录，这次没有拍。");
     }
 
+    let latest_ms = |root: &crate::overview::RootSummary| {
+        chrono::DateTime::parse_from_rfc3339(&root.latest.created_at)
+            .map(|at| at.timestamp_millis())
+            .unwrap_or(0)
+    };
+    // The volumes of every root due, read at once by the fast-scan helper
+    // when it is set up (empty otherwise: those roots are walked).
+    let due: Vec<std::path::PathBuf> = {
+        let settings = settings::load(data_dir);
+        roots
+            .iter()
+            .filter(|r| settings.root_is_automatic(&r.root) && now_ms - latest_ms(r) >= RECENT_MS)
+            .map(|r| std::path::PathBuf::from(&r.root))
+            .collect()
+    };
+    let never = std::sync::atomic::AtomicBool::new(false);
+    let indexes = crate::fastscan::indexes_for(data_dir, &due, &never);
+
     let mut report = RunReport::default();
     for root in roots {
         // Each scan can take a while; a switch flipped during one counts for
         // the roots still to come.
         let settings = settings::load(data_dir);
-        let latest_ms = chrono::DateTime::parse_from_rfc3339(&root.latest.created_at)
-            .map(|at| at.timestamp_millis())
-            .unwrap_or(0);
         if !settings.auto_snapshot
             || !settings.root_is_automatic(&root.root)
-            || now_ms - latest_ms < RECENT_MS
+            || now_ms - latest_ms(&root) < RECENT_MS
         {
             report.skipped.push(root.root);
             continue;
         }
-        let outcome = SnapshotService::new(data_dir.to_path_buf())
-            .and_then(|mut service| service.run_snapshot(Path::new(&root.root), &mut |_| {}));
+        let outcome = SnapshotService::new(data_dir.to_path_buf()).and_then(|mut service| {
+            crate::fastscan::snapshot(
+                &mut service,
+                Path::new(&root.root),
+                &indexes,
+                &mut |_| {},
+                &never,
+            )
+        });
         match outcome {
             Ok(_) => report.taken.push(root.root),
             Err(e) => report.failed.push((root.root, messages::describe(&e))),
