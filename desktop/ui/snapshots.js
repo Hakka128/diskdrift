@@ -70,15 +70,15 @@ function previewedIds() {
 }
 
 function idList(ids) {
-  const shown = ids.slice(0, MAX_IDS_SHOWN).map((id) => `#${id}`).join('、');
-  return ids.length > MAX_IDS_SHOWN ? `${shown} 等` : shown;
+  const shown = ids.slice(0, MAX_IDS_SHOWN).map((id) => `#${id}`).join(t('、'));
+  return ids.length > MAX_IDS_SHOWN ? t('{ids} 等', { ids: shown }) : shown;
 }
 
 function renderSnapshots() {
   const list = snaps.list;
   let notice = '';
   if (snaps.error) notice = snaps.error;
-  else if (!list) notice = '还没有快照。';
+  else if (!list) notice = t('还没有快照。');
   $('sn-notice').hidden = !notice;
   $('sn-notice-text').textContent = notice;
   $('sn-content').hidden = Boolean(notice);
@@ -87,13 +87,16 @@ function renderSnapshots() {
   const now = new Date();
   const items = list.items;
   renderRootButton('sn', list.root);
-  $('sn-title').textContent = `${formatCount(items.length)} 个快照`;
+  $('sn-title').textContent = t('{count} 个快照', { count: formatCount(items.length), n: items.length });
   const newest = items[0];
   const oldest = items[items.length - 1];
   $('sn-summary').textContent =
     items.length > 1
-      ? `最早是${formatDate(oldest.created_at, now)}，最近一次是${formatWhen(newest.created_at, now)}。`
-      : `只有${formatWhen(newest.created_at, now)}这一张。`;
+      ? t('最早是 {first}，最近一次是{last}。', {
+          first: formatDate(oldest.created_at, now),
+          last: formatWhen(newest.created_at, now),
+        })
+      : t('只有{when}这一张。', { when: formatWhen(newest.created_at, now) });
 
   renderSnapshotRows(items, now);
   renderCompareButton();
@@ -102,12 +105,6 @@ function renderSnapshots() {
   renderScan();
 }
 
-/** "11 月 17 日", with the year when it is not this one. */
-function formatDate(iso, now) {
-  const date = new Date(iso);
-  const day = `${date.getMonth() + 1} 月 ${date.getDate()} 日`;
-  return date.getFullYear() === now.getFullYear() ? ` ${day}` : ` ${date.getFullYear()} 年 ${day}`;
-}
 
 function renderSnapshotRows(items, now) {
   $('sn-rows').replaceChildren(
@@ -122,8 +119,8 @@ function renderSnapshotRows(items, now) {
           class: 'tick',
           'aria-pressed': String(picked),
           'aria-label': picked
-            ? `快照 #${item.snapshot_id} 已选中用于对比`
-            : `选择快照 #${item.snapshot_id} 用于对比`,
+            ? t('快照 #{id} 已选中用于对比', { id: item.snapshot_id })
+            : t('选择快照 #{id} 用于对比', { id: item.snapshot_id }),
         },
         box,
       );
@@ -136,8 +133,8 @@ function renderSnapshotRows(items, now) {
         change = el('td', { class: tone, text: formatDelta(delta) });
       }
       const keep = item.will_remove
-        ? el('td', { class: 'keep' }, el('span', { class: 'pill pill-outline', text: '将清理' }))
-        : el('td', { class: 'keep soft-cell', text: '保留' });
+        ? el('td', { class: 'keep' }, el('span', { class: 'pill pill-outline', text: t('将清理') }))
+        : el('td', { class: 'keep soft-cell', text: t('保留') });
 
       return el(
         'tr',
@@ -188,9 +185,9 @@ function renderCompareButton() {
   button.disabled = !ready;
   if (ready) {
     const [from, to] = [...snaps.picked].sort((a, b) => a - b);
-    button.textContent = `对比选中的 #${from} 和 #${to}`;
+    button.textContent = t('对比选中的 #{from} 和 #{to}', { from, to });
   } else {
-    button.textContent = '先勾选两个快照';
+    button.textContent = t('先勾选两个快照');
   }
 }
 
@@ -200,11 +197,11 @@ function renderCleanup(list) {
   const button = $('sn-cleanup');
   const confirm = $('sn-cleanup-confirm');
   const busy = Boolean(state.scan) || Boolean(snaps.working);
-  const safety = '只删除 DiskDrift 自己的快照记录，不会动你的文件。';
+  const safety = t('只删除 DiskDrift 自己的快照记录，不会动你的文件。');
 
   if (cleanup.kind !== 'preview') {
-    text.textContent = '三个天数要一个比一个大，而且第一个至少是 1。';
-    button.textContent = '清理快照';
+    text.textContent = t('三个天数要一个比一个大，而且第一个至少是 1。');
+    button.textContent = t('清理快照');
     button.disabled = true;
     button.hidden = false;
     confirm.hidden = true;
@@ -214,13 +211,19 @@ function renderCleanup(list) {
 
   const report = cleanup.report;
   const ids = previewedIds();
-  const scope = list.root_count > 1 ? `所有 ${list.root_count} 个追踪的目录合计：` : '';
+  const scope = list.root_count > 1 ? t('所有 {n} 个追踪的目录合计：', { n: list.root_count }) : '';
+  const keep = { keep: formatCount(report.snapshots_keep), n: report.snapshots_keep };
   if (ids.length === 0) {
-    text.textContent = `${scope}按这个策略，${formatCount(report.snapshots_keep)} 个快照全部保留，现在没有要清理的。`;
+    text.textContent = scope + t('按这个策略，{keep} 个快照全部保留，现在没有要清理的。', keep);
   } else {
     text.textContent =
-      `${scope}按这个策略会保留 ${formatCount(report.snapshots_keep)} 个快照，` +
-      `清理 ${formatCount(ids.length)} 个（${idList(ids)}）。${safety}`;
+      scope +
+      t('按这个策略会保留 {keep} 个快照，清理 {count} 个（{ids}）。', {
+        ...keep,
+        count: formatCount(ids.length),
+        ids: idList(ids),
+      }) +
+      safety;
   }
 
   if (snaps.confirming === 'cleanup' && ids.length === 0) snaps.confirming = null;
@@ -230,13 +233,17 @@ function renderCleanup(list) {
   button.disabled = ids.length === 0 || busy;
   button.textContent =
     snaps.working === 'cleanup'
-      ? '正在清理…'
+      ? t('正在清理…')
       : ids.length === 0
-        ? '没有要清理的快照'
-        : `清理 ${formatCount(ids.length)} 个快照`;
+        ? t('没有要清理的快照')
+        : t('清理 {count} 个快照', { count: formatCount(ids.length), n: ids.length });
   if (confirming) {
     $('sn-cleanup-confirm-text').textContent =
-      `确定清理这 ${formatCount(ids.length)} 个快照吗？（${idList(ids)}）删除后不能恢复。${safety}`;
+      t('确定清理这 {count} 个快照吗？（{ids}）删除后不能恢复。', {
+        count: formatCount(ids.length),
+        n: ids.length,
+        ids: idList(ids),
+      }) + safety;
     $('sn-cleanup-yes').disabled = busy;
   }
 }
@@ -251,11 +258,12 @@ function renderDatabase(list) {
   const button = $('sn-compact');
   button.hidden = confirming;
   button.disabled = busy;
-  button.textContent = snaps.working === 'compact' ? '正在压缩…' : '压缩数据库';
+  button.textContent = snaps.working === 'compact' ? t('正在压缩…') : t('压缩数据库');
   if (confirming) {
-    $('sn-compact-confirm-text').textContent =
-      `压缩时要另外占用和数据库差不多大的临时空间（现在是 ${formatSize(list.database_size_bytes)}），` +
-      '数据多的话要等一会儿，这期间不能拍快照。压缩不会删除任何快照。';
+    $('sn-compact-confirm-text').textContent = t(
+      '压缩时要另外占用和数据库差不多大的临时空间（现在是 {size}），数据多的话要等一会儿，这期间不能拍快照。压缩不会删除任何快照。',
+      { size: formatSize(list.database_size_bytes) },
+    );
     $('sn-compact-yes').disabled = busy;
   }
 }
@@ -269,7 +277,7 @@ async function runCleanup() {
   renderSnapshots();
   try {
     const removed = await tauri.core.invoke('clean_up_snapshots', { ...policyArgs(), previewed });
-    showBanner('ok', `已清理 ${formatCount(removed)} 个快照。数据库文件要压缩一次才会变小。`);
+    showBanner('ok', t('已清理 {count} 个快照。数据库文件要压缩一次才会变小。', { count: formatCount(removed), n: removed }));
   } catch (err) {
     showBanner('error', String(err));
   } finally {
@@ -288,8 +296,11 @@ async function runCompact() {
     showBanner(
       'ok',
       result.after_bytes < result.before_bytes
-        ? `数据库已压缩：${formatSize(result.before_bytes)} → ${formatSize(result.after_bytes)}。`
-        : `数据库已压缩，大小没有变化（${formatSize(result.after_bytes)}）：没有可以释放的空间。`,
+        ? t('数据库已压缩：{before} → {after}。', {
+            before: formatSize(result.before_bytes),
+            after: formatSize(result.after_bytes),
+          })
+        : t('数据库已压缩，大小没有变化（{size}）：没有可以释放的空间。', { size: formatSize(result.after_bytes) }),
     );
   } catch (err) {
     showBanner('error', String(err));

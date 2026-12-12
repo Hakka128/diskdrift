@@ -27,15 +27,35 @@ anything that is not local.
 - **Space usage**: what takes the room in a tracked directory at its latest
   snapshot, as a squarified treemap of its direct children (the smallest
   grouped as one tile) tinted by their change over 7 or 30 days, and the
-  largest files the snapshot recorded, each with a button that opens its
-  folder (`src/space.rs`, `ui/space.js`).
+  largest files the snapshot recorded (`src/space.rs`, `ui/space.js`). A
+  click on a tile goes into that directory in place; the trail, a 返回上一级
+  (up one level) button, Alt+Up and Backspace come back up. A right-click
+  on a tile or a file shows it in File Explorer, copies its path, opens it
+  in the drill-down, or moves it to the Recycle Bin.
+- **Recycle Bin** (`src/recycle.rs`): never a permanent delete. The
+  confirmation shows the item's size, place and time and warns about items
+  people regret (virtual disks, mail archives, a Git history, AppData).
+  Anything outside the tracked directories, a tracked directory itself, a
+  whole drive, system and program folders, users' own folders, DiskDrift's
+  data, system files and links are refused, and so is a file that changed
+  since the confirmation opened.
 - **Drill-down**: click a directory to see which of its subdirectories
   changed, level by level, with its size at each snapshot; open it in the
   file manager.
 - **Snapshots**: every snapshot of the root; tick two to compare them; clean
   up old ones by the same three-tier retention policy as `diskdrift prune`
-  (previewed, then confirmed); compact the database.
-- **Settings**: the tracked directories, adding one, and where the data lives.
+  (previewed, then confirmed); compact the database. Every page that shows
+  one root can switch to another.
+- **Settings**: fast scans, the tracked directories (adding one, or removing
+  one with all its snapshots after a confirmation, never the last), the
+  theme and the language, and where the data lives.
+- **Fast scans** (`src/fastscan.rs`): snapshots built from the NTFS volume
+  index instead of walking the tree. The app runs without administrator
+  rights, so once, with the user's permission, Windows copies a small
+  helper to `Program Files\DiskDrift Fast Scan` and registers a task with
+  no trigger that runs it elevated. The helper only reads the requested
+  drives' index into files there; the app builds its snapshots from them
+  and walks whenever that does not work. Uninstalling removes both.
 - **Automatic snapshots**: taken by Windows Task Scheduler, not by a process
   that stays running. Switching them on in the settings registers one task
   for the current user (no administrator rights) that starts
@@ -46,8 +66,11 @@ anything that is not local.
   Scheduler shows as off.
 - **Snapshot now**: scans on a background thread, can be cancelled, and
   refreshes when done.
-- **First run**: with no snapshots yet, a three-step screen picks a folder
-  (home, the system drive, or any other), scans it, and leads into the overview.
+- **First run**: an opening animation (a click or a key skips it), then, with
+  no snapshots yet, one page per step: the language, fast scans (when they
+  can be set up), a folder (home, the system drive, or any other) and its
+  first snapshot, and whether to take one every day. Someone who used an
+  older version sees, once, only the new settings that apply.
 - **Own title bar**: the window has no system title bar. The page draws the
   minimize / maximize / close buttons and a drag strip, so its colours run to
   the window's top edge. The window keeps the standard resizable styles, so
@@ -63,7 +86,12 @@ anything that is not local.
   timer, that is the scheduled task's job alone. Starting the program while
   it is already running brings the existing window to the front.
 
-The interface is in Simplified Chinese.
+The interface is in Simplified Chinese or English (following Windows unless
+chosen), light or dark (likewise). The page's wording is keyed by its
+Chinese text: `t('…')` looks the English up in `ui/i18n.js`, and
+`node scripts/check-i18n.mjs` (run in CI) fails when any text has no
+English. The backend's own messages, dialogs and tray menu pick their
+language with `tr!` (`src/lang.rs`).
 
 The scheduled task points at the program file that registered it. A
 development build therefore registers a task under its own name
@@ -103,9 +131,8 @@ cargo tauri build
 ```
 
 writes `target/release/bundle/nsis/DiskDrift_<version>_x64-setup.exe`, an
-NSIS installer in Simplified Chinese, the app's only language. (With a second
-language in the list the installer follows the Windows display language, so
-an English Windows would get an English installer for a Chinese app.)
+NSIS installer in Simplified Chinese or English, following the Windows
+display language.
 
 - It installs for the current user only and needs no administrator rights.
 - Uninstalling removes the program, its shortcuts, the start-up entry and
@@ -145,6 +172,9 @@ build machine (`.github/workflows/release.yml`).
   across processes (a locked file in the data directory), so a manual
   snapshot and the scheduled run never collide.
 - `src/tray.rs` — the optional tray icon and its menu.
+- `src/fastscan.rs` — fast scans: setting the helper up and removing it, the
+  helper itself, and the app's side. `src/recycle.rs` — moving to the
+  Recycle Bin and what it refuses. `src/lang.rs` — the backend's language.
 - `src/main.rs` — the Tauri commands: reading (`overview`, `inspect`,
   `snapshots`, `auto_state`, `tray_state`), writing (`take_snapshot`,
   `cancel_snapshot`, `clean_up_snapshots`, `compact_database`; one writer at a
@@ -159,9 +189,12 @@ build machine (`.github/workflows/release.yml`).
 - `capabilities/default.json` — the only permissions the page has: drag,
   toggle maximize, minimize, close, and listening for the maximize button's
   hover state.
-- `ui/` — the page. No framework and no build step: `app.js` (shared state,
-  helpers, the overview) plus one script per page, loaded in order by
-  `index.html`. Every colour is a CSS variable at the top of `ui/styles.css`.
+- `ui/` — the page. No framework and no build step: `i18n.js` (the English),
+  `app.js` (shared state, helpers, the overview) plus one script per page,
+  loaded in order by `index.html`. Every colour is a CSS variable at the top
+  of `ui/styles.css`, with the dark theme's values right below.
+- `scripts/check-i18n.mjs` — checks that every text of the page has its
+  English.
 - `installer-hooks.nsh` — what the uninstaller does beyond Tauri's default.
 - `icons/` — generated from `icon.svg` with `cargo tauri icon`; the 16-32 px
   sizes come from `icon-small.svg`, which has a heavier ring.

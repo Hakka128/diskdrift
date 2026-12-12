@@ -1,6 +1,6 @@
 [package]
 name = "diskdrift"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "A local-first disk growth debugger that shows what got big over time."
 license = "MIT"

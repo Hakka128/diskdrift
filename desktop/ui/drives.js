@@ -49,8 +49,8 @@ function renderDriveWindow() {
 
 function driveName(drive) {
   if (drive.label) return `${drive.label} (${drive.drive})`;
-  if (drive.kind === 'removable') return `可移动磁盘 (${drive.drive})`;
-  return `本地磁盘 (${drive.drive})`;
+  if (drive.kind === 'removable') return t('可移动磁盘 ({drive})', { drive: drive.drive });
+  return t('本地磁盘 ({drive})', { drive: drive.drive });
 }
 
 /** `C` for drive `C:`, as in "C 盘". */
@@ -63,8 +63,7 @@ function daysUntil(iso, now) {
 }
 
 function monthDay(iso) {
-  const date = new Date(iso);
-  return `${date.getMonth() + 1} 月 ${date.getDate()} 日`;
+  return formatDate(iso, new Date());
 }
 
 function shortDay(iso) {
@@ -77,7 +76,9 @@ function fullIn(drive, now) {
   const at = drive.forecast && drive.forecast.full_at;
   if (!at) return null;
   const days = daysUntil(at, now);
-  return days <= 730 ? { number: `${days} 天`, days } : { number: `${Math.round(days / 365)} 年`, days };
+  return days <= 730
+    ? { number: t('{n} 天', { n: days }), days }
+    : { number: t('{n} 年', { n: Math.round(days / 365) }), days };
 }
 
 /** Free space at the start and the end of the drive's line. */
@@ -109,7 +110,7 @@ function renderDrives() {
   }
   if (!page) return;
   if (!lead) {
-    $('dr-error-text').textContent = '这台电脑上读不到磁盘的容量。';
+    $('dr-error-text').textContent = t('这台电脑上读不到磁盘的容量。');
     return;
   }
   const now = new Date(page.now);
@@ -122,26 +123,36 @@ function renderDrives() {
 }
 
 function renderLead(drive, now) {
-  $('dr-caption').textContent = `${driveName(drive)} · 按最近 ${drv.window} 天的速度`;
+  $('dr-caption').textContent = t('{drive} · 按最近 {n} 天的速度', { drive: driveName(drive), n: drv.window });
   const full = fullIn(drive, now);
   const change = freeChange(drive);
   const title = $('dr-title');
   if (full) {
-    title.replaceChildren('大约 ', el('span', { class: 'grow', text: full.number }), '后满');
+    title.replaceChildren(t('大约 '), el('span', { class: 'grow', text: full.number }), t('后满'));
     const perDay = formatSize(Math.round(-drive.forecast.free_bytes_per_day));
     $('dr-summary').textContent =
-      `剩余空间从 ${formatSize(change.first)} 降到 ${formatSize(change.last)}，平均每天少 ${perDay}。` +
-      `按这个速度，${driveLetter(drive)} 盘会在 ${monthDay(drive.forecast.full_at)}前后用完。`;
+      t('剩余空间从 {from} 降到 {to}，平均每天少 {perDay}。', {
+        from: formatSize(change.first),
+        to: formatSize(change.last),
+        perDay,
+      }) +
+      t('按这个速度，{letter} 盘会在 {day}前后用完。', {
+        letter: driveLetter(drive),
+        day: monthDay(drive.forecast.full_at),
+      });
   } else if (drive.forecast) {
-    title.textContent = '暂时不会满';
+    title.textContent = t('暂时不会满');
     const grew = change.last - change.first;
+    const free = formatSize(drive.free_bytes);
     $('dr-summary').textContent =
       grew > 0
-        ? `最近 ${drv.window} 天，剩余空间多了 ${formatSize(grew)}，现在还剩 ${formatSize(drive.free_bytes)}。`
-        : `最近 ${drv.window} 天，剩余空间没有变少，现在还剩 ${formatSize(drive.free_bytes)}。`;
+        ? t('最近 {n} 天，剩余空间多了 {size}，现在还剩 {free}。', { n: drv.window, size: formatSize(grew), free })
+        : t('最近 {n} 天，剩余空间没有变少，现在还剩 {free}。', { n: drv.window, free });
   } else {
-    title.replaceChildren('还剩 ', el('span', { class: 'grow', text: formatSize(drive.free_bytes) }));
-    $('dr-summary').textContent = `一共 ${formatSize(drive.total_bytes)}。要再拍几次快照，才估计得出多久会满。`;
+    title.replaceChildren(t('还剩 '), el('span', { class: 'grow', text: formatSize(drive.free_bytes) }));
+    $('dr-summary').textContent = t('一共 {size}。要再拍几次快照，才估计得出多久会满。', {
+      size: formatSize(drive.total_bytes),
+    });
   }
 }
 
@@ -156,11 +167,11 @@ function renderSplit(drive) {
   if (total === 0) return;
 
   const trackedName =
-    drive.tracked.length === 1 ? drive.tracked[0].root : `追踪的 ${drive.tracked.length} 个目录`;
+    drive.tracked.length === 1 ? drive.tracked[0].root : t('追踪的 {n} 个目录', { n: drive.tracked.length });
   const parts = [
     { bytes: tracked, tone: 'split-tracked', name: trackedName, mono: drive.tracked.length === 1 },
-    { bytes: other, tone: 'split-other', name: drive.tracked.length ? '不在追踪的目录里' : '已用' },
-    { bytes: free, tone: 'split-free', name: '剩余' },
+    { bytes: other, tone: 'split-other', name: drive.tracked.length ? t('不在追踪的目录里') : t('已用') },
+    { bytes: free, tone: 'split-free', name: t('剩余') },
   ].filter((p) => p.bytes > 0);
 
   const bar = $('dr-split-bar');
@@ -173,7 +184,8 @@ function renderSplit(drive) {
   );
   bar.setAttribute(
     'aria-label',
-    `${driveName(drive)} ${formatSize(total)}：` + parts.map((p) => `${p.name} ${formatSize(p.bytes)}`).join('，'),
+    t('{drive} {size}：', { drive: driveName(drive), size: formatSize(total) }) +
+      parts.map((p) => `${p.name} ${formatSize(p.bytes)}`).join(t('，')),
   );
   $('dr-split-legend').replaceChildren(
     ...parts.map((p) =>
@@ -189,7 +201,7 @@ function renderSplit(drive) {
 
   const button = $('dr-track-drive');
   button.hidden = drive.whole_drive_tracked || !drive.connected;
-  button.textContent = `追踪整个 ${driveLetter(drive)} 盘`;
+  button.textContent = t('追踪整个 {letter} 盘', { letter: driveLetter(drive) });
   button.dataset.root = drive.root;
 }
 
@@ -219,7 +231,7 @@ function renderFreeChart(drive) {
   const top = Math.max(...history.map((p) => p.free_bytes)) * 1.15 || 1;
   const unit = unitIndex(top);
   const divisor = 1024 ** unit;
-  $('dr-chart-caption').textContent = `${driveLetter(drive)} 盘剩余空间（${UNITS[unit]}）`;
+  $('dr-chart-caption').textContent = t('{letter} 盘剩余空间（{unit}）', { letter: driveLetter(drive), unit: UNITS[unit] });
 
   const x = (t) => ((t - start) / (end - start || 1)) * 300;
   const y = (free) => 100 - (free / top) * 100;
@@ -262,19 +274,26 @@ function renderFreeChart(drive) {
   chart.setAttribute('role', 'img');
   chart.setAttribute(
     'aria-label',
-    `${driveLetter(drive)} 盘剩余空间从 ${formatSize(history[0].free_bytes)} 变到 ${formatSize(lastFree)}` +
-      (reachesFull ? `，按同样速度约 ${monthDay(drive.forecast.full_at)}用完` : ''),
+    t('{letter} 盘剩余空间从 {from} 变到 {to}', {
+      letter: driveLetter(drive),
+      from: formatSize(history[0].free_bytes),
+      to: formatSize(lastFree),
+    }) + (reachesFull ? t('，按同样速度约 {day}用完', { day: monthDay(drive.forecast.full_at) }) : ''),
   );
 
   const axis = $('dr-chart-axis');
-  const today = el('span', { class: 'free-axis-today', text: end > last ? '今天' : '' });
+  const today = el('span', { class: 'free-axis-today', text: end > last ? t('今天') : '' });
   today.style.left = `${(x(last) / 3).toFixed(2)}%`;
   axis.replaceChildren(
     el('span', { class: 'free-axis-start', text: shortDay(history[0].at) }),
     today,
     el('span', {
       class: `free-axis-end${reachesFull ? ' grow' : ''}`,
-      text: reachesFull ? `约 ${shortDay(drive.forecast.full_at)} 满` : end > last ? shortDay(new Date(end).toISOString()) : '今天',
+      text: reachesFull
+        ? t('约 {day} 满', { day: shortDay(drive.forecast.full_at) })
+        : end > last
+          ? shortDay(new Date(end).toISOString())
+          : t('今天'),
     }),
   );
 }
@@ -296,30 +315,38 @@ function renderDriveCards(drives, now) {
         el('h3', { class: 'drive-name', text: driveName(drive) }),
         el('span', { class: 'quiet num', text: total != null ? formatSize(total) : '' }),
       );
-      const bar = el('div', { class: 'drive-track', role: 'img', 'aria-label': `已用 ${Math.round(share * 100)}%` });
+      const bar = el('div', {
+        class: 'drive-track',
+        role: 'img',
+        'aria-label': t('已用 {pct}%', { pct: Math.round(share * 100) }),
+      });
       const fill = el('div', { class: `drive-fill${tight ? ' is-tight' : ''}${drive.connected ? '' : ' is-away'}` });
       fill.style.width = `${(share * 100).toFixed(1)}%`;
       bar.append(fill);
       const figures = el(
         'div',
         { class: 'drive-figures num' },
-        el('span', { text: used != null ? `已用 ${formatSize(used)}` : '没有记录' }),
-        el('span', { text: free != null ? `剩余 ${formatSize(free)}` : '' }),
+        el('span', { text: used != null ? t('已用 {size}', { size: formatSize(used) }) : t('没有记录') }),
+        el('span', { text: free != null ? t('剩余 {size}', { size: formatSize(free) }) : '' }),
       );
 
       let left;
       let right;
       if (!drive.connected) {
-        left = el('span', { text: '未连接' });
-        right = el('span', { text: drive.measured_at ? `上次连接：${monthDay(drive.measured_at)}` : '' });
+        left = el('span', { text: t('未连接') });
+        right = el('span', {
+          text: drive.measured_at ? t('上次连接：{day}', { day: monthDay(drive.measured_at) }) : '',
+        });
       } else {
         left = el('span', {
           class: 'num',
-          text: change ? `${drv.window} 天 剩余 ${formatDelta(change.last - change.first)}` : '',
+          text: change
+            ? t('{n} 天 剩余 {delta}', { n: drv.window, delta: formatDelta(change.last - change.first) })
+            : '',
         });
         right = full
-          ? el('span', { class: `drive-status${tight ? ' grow' : ''}`, text: `约 ${full.number}后满` })
-          : el('span', { class: 'drive-status', text: drive.forecast ? '暂时不会满' : '' });
+          ? el('span', { class: `drive-status${tight ? ' grow' : ''}`, text: t('约 {number}后满', { number: full.number }) })
+          : el('span', { class: 'drive-status', text: drive.forecast ? t('暂时不会满') : '' });
       }
       return el(
         'article',
@@ -353,7 +380,7 @@ function renderTrackedRows(drives) {
           el('td', { text: formatSize(tracked.size_bytes) }),
           el('td', {
             class: change == null || change === 0 ? 'absent' : `delta ${tone}`,
-            text: change == null ? '—' : change === 0 ? '没有变化' : formatDelta(change),
+            text: change == null ? '—' : change === 0 ? t('没有变化') : formatDelta(change),
           }),
           el('td', {
             text: drive.total_bytes ? `${Math.round((tracked.size_bytes / drive.total_bytes) * 100)}%` : '—',
@@ -363,20 +390,25 @@ function renderTrackedRows(drives) {
     }
   }
   if (!rows.length) {
-    rows.push(el('tr', {}, el('td', { class: 'none', colspan: '5', text: '还没有追踪任何目录。' })));
+    rows.push(el('tr', {}, el('td', { class: 'none', colspan: '5', text: t('还没有追踪任何目录。') })));
   }
   $('dr-rows').replaceChildren(...rows);
 }
 
-function initDrives() {
+/** 7 / 30 / 90 天: how much history the forecast goes by. */
+function buildDriveWindows() {
   $('dr-window').replaceChildren(
     ...DRIVE_WINDOWS.map((days) => {
-      const button = el('button', { type: 'button', 'data-days': String(days), text: `${days} 天` });
+      const button = el('button', { type: 'button', 'data-days': String(days), text: t('{n} 天', { n: days }) });
       button.addEventListener('click', () => chooseDriveWindow(days));
       return button;
     }),
   );
   renderDriveWindow();
+}
+
+function initDrives() {
+  buildDriveWindows();
   $('dr-track-drive').addEventListener('click', (event) => {
     const root = event.currentTarget.dataset.root;
     if (root) startSnapshot(root);

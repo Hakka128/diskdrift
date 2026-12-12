@@ -44,14 +44,17 @@
   <div class="welcome-scroll">
     <div class="welcome-col">
 
-      <section id="welcome-hello" class="onboard">
-        <svg class="logo onboard-logo" width="64" height="64" viewBox="0 0 48 48" aria-hidden="true"><circle class="logo-dot" cx="29" cy="19" r="14"/><circle class="logo-ring" cx="19" cy="29" r="14"/></svg>
+      <!-- The first page: the language, asked in both, so anyone can read it. -->
+      <section id="welcome-language" class="onboard">
+        <span class="onboard-icon" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9M12 3c-2.5 2.6-3.8 5.6-3.8 9s1.3 6.4 3.8 9"/></svg></span>
         <div class="onboard-head">
-          <h1 class="serif page-title">先记下现在的样子</h1>
-          <p class="lead">别的工具告诉你什么占地方，DiskDrift 告诉你什么变大了。</p>
+          <h1 class="serif onboard-title" lang="zh-CN">选择语言</h1>
+          <p class="lead" lang="en">Choose your language</p>
         </div>
+        <div id="welcome-languages" class="options" role="radiogroup" aria-label="语言 · Language"></div>
         <div class="onboard-actions">
-          <button type="button" id="welcome-begin" class="btn btn-primary btn-large">开始</button>
+          <span class="onboard-gap"></span>
+          <button type="button" id="welcome-language-go" class="btn btn-primary btn-large">继续</button>
         </div>
       </section>
 
@@ -389,33 +392,35 @@
 <!-- 目录下钻 -->
 <section id="view-inspect" class="view" aria-label="目录下钻" hidden>
 
+  <!-- Outside the content: a root with a single snapshot shows the notice,
+       and the switcher must stay to go to another root. -->
+  <div id="in-toolbar" class="toolbar view-toolbar" hidden>
+    <div class="menu-anchor">
+      <button type="button" id="in-root-button" class="root-button" aria-haspopup="menu" aria-expanded="false" aria-controls="in-root-menu">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg>
+        <span id="in-root" class="mono root-path"></span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <div id="in-root-menu" class="menu" role="menu" aria-label="追踪的目录" hidden></div>
+    </div>
+    <div class="toolbar-right">
+      <div class="menu-anchor">
+        <button type="button" id="in-pair-button" class="root-button" aria-haspopup="menu" aria-expanded="false" aria-controls="in-pair-menu">
+          <span id="in-pair-label" class="num"></span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <div id="in-pair-menu" class="menu menu-right" role="menu" aria-label="对比哪两张快照" hidden></div>
+      </div>
+      <button type="button" id="in-open" class="btn btn-outline">在资源管理器中打开</button>
+    </div>
+  </div>
+
   <div id="in-notice" class="notice" hidden>
     <h1 class="serif page-title">目录下钻</h1>
     <p id="in-notice-text" class="lead"></p>
   </div>
 
   <div id="in-content" class="stack" hidden>
-
-    <div class="toolbar">
-      <div class="menu-anchor">
-        <button type="button" id="in-root-button" class="root-button" aria-haspopup="menu" aria-expanded="false" aria-controls="in-root-menu">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg>
-          <span id="in-root" class="mono root-path"></span>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
-        </button>
-        <div id="in-root-menu" class="menu" role="menu" aria-label="追踪的目录" hidden></div>
-      </div>
-      <div class="toolbar-right">
-        <div class="menu-anchor">
-          <button type="button" id="in-pair-button" class="root-button" aria-haspopup="menu" aria-expanded="false" aria-controls="in-pair-menu">
-            <span id="in-pair-label" class="num"></span>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
-          </button>
-          <div id="in-pair-menu" class="menu menu-right" role="menu" aria-label="对比哪两张快照" hidden></div>
-        </div>
-        <button type="button" id="in-open" class="btn btn-outline">在资源管理器中打开</button>
-      </div>
-    </div>
 
     <div class="trail-row">
       <nav id="in-crumbs" class="trail mono" aria-label="当前位置"></nav>
@@ -618,6 +623,30 @@
       </div>
 
       <div class="settings-col">
+        <section class="panel">
+          <h2 class="serif card-title">外观与语言</h2>
+          <div class="field">
+            <span id="st-theme-label">主题</span>
+            <div id="st-theme" class="segmented segmented-start" role="group" aria-labelledby="st-theme-label">
+              <button type="button" data-choice="system">跟随系统</button>
+              <button type="button" data-choice="light">浅色</button>
+              <button type="button" data-choice="dark">深色</button>
+            </div>
+          </div>
+          <div class="field">
+            <span id="st-lang-label">语言</span>
+            <div class="menu-anchor lang-anchor">
+              <button type="button" id="st-lang" class="root-button" aria-haspopup="menu" aria-expanded="false" aria-controls="st-lang-menu" aria-labelledby="st-lang-label st-lang-text">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9M12 3c-2.5 2.6-3.8 5.6-3.8 9s1.3 6.4 3.8 9"/></svg>
+                <span id="st-lang-text"></span>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </button>
+              <div id="st-lang-menu" class="menu lang-menu" role="menu" aria-label="语言" hidden></div>
+            </div>
+          </div>
+          <p id="st-appearance-problem" class="panel-error" role="alert" hidden></p>
+        </section>
+
         <section class="panel">
           <h2 class="serif card-title">托盘</h2>
           <label class="switch-row"><input type="checkbox" id="st-tray-keep" class="switch"><span class="strong">关掉窗口后留在托盘</span></label>

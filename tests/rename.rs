@@ -37,7 +37,7 @@ fn binary_has_the_final_name() {
     let out = Command::new(bin()).arg("--version").output().unwrap();
     let v = String::from_utf8_lossy(&out.stdout);
     assert!(
-        v.contains("diskdrift 0.3.0") || v.contains("diskdrift"),
+        v.contains("diskdrift 0.4.0") || v.contains("diskdrift"),
         "version: {v}"
     );
 }
@@ -220,7 +220,7 @@ fn init_notices_legacy_data_without_touching_it() {
 fn package_metadata_is_diskdrift() {
     let toml = fs::read_to_string("Cargo.toml").unwrap();
     assert!(toml.contains("name = \"diskdrift\""));
-    assert_eq!(tomal_version(&toml), "0.3.0");
+    assert_eq!(tomal_version(&toml), "0.4.0");
     assert!(toml.contains("A local-first disk growth debugger"));
 }
 

@@ -37,7 +37,7 @@ const state = {
   scan: null, // { path, visited, cancelling } while a snapshot is running
   expanded: { grew: false, shrank: false },
   // First run (no snapshots yet). `welcome` is null while the app proper shows.
-  welcome: null, // 'hello' | 'update' | 'fast' | 'pick' | 'scan' | 'done' | 'auto'
+  welcome: null, // 'language' | 'update' | 'fast' | 'pick' | 'scan' | 'done' | 'auto'
   // Which guide is showing: the first run ('first'), or, once after an
   // update, the new settings that apply ('upgrade', pages in guidePages).
   guide: null,
@@ -131,8 +131,8 @@ function daysAgo(date, now) {
 function formatDay(iso, now) {
   const date = new Date(iso);
   const ago = daysAgo(date, now);
-  if (ago === 0) return '今天';
-  if (ago === 1) return '昨天';
+  if (ago === 0) return t('今天');
+  if (ago === 1) return t('昨天');
   const monthDay = `${pad2(date.getMonth() + 1)}/${pad2(date.getDate())}`;
   return date.getFullYear() === now.getFullYear() ? monthDay : `${date.getFullYear()}/${monthDay}`;
 }
@@ -147,21 +147,32 @@ function formatWhen(iso, now) {
 }
 
 function formatDuration(ms) {
-  if (ms < 950) return `${Math.max(0.1, ms / 1000).toFixed(1)} 秒`;
+  if (ms < 950) return t('{s} 秒', { s: Math.max(0.1, ms / 1000).toFixed(1) });
   const total = Math.round(ms / 1000);
-  if (total < 60) return `${total} 秒`;
+  if (total < 60) return t('{s} 秒', { s: total });
   const seconds = total % 60;
   const minutes = Math.floor(total / 60);
-  return seconds === 0 ? `${minutes} 分钟` : `${minutes} 分 ${seconds} 秒`;
+  return seconds === 0 ? t('{m} 分钟', { m: minutes }) : t('{m} 分 {s} 秒', { m: minutes, s: seconds });
 }
 
 /** A span between two snapshots, in the coarsest unit that reads naturally. */
 function formatSpan(ms) {
   const minutes = Math.round(ms / 60_000);
-  if (minutes < 60) return `${Math.max(1, minutes)} 分钟`;
+  if (minutes < 60) return t('{n} 分钟', { n: Math.max(1, minutes) });
   const hours = Math.round(ms / 3_600_000);
-  if (hours < 48) return `${hours} 小时`;
-  return `${Math.round(ms / 86_400_000)} 天`;
+  if (hours < 48) return t('{n} 小时', { n: hours });
+  return t('{n} 天', { n: Math.round(ms / 86_400_000) });
+}
+
+/** "11 月 17 日" / "Nov 17", with the year when it is not this one. */
+function formatDate(iso, now) {
+  const date = new Date(iso);
+  const thisYear = date.getFullYear() === now.getFullYear();
+  if (I18N.lang === 'en') {
+    return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: thisYear ? undefined : 'numeric' });
+  }
+  const day = `${date.getMonth() + 1} 月 ${date.getDate()} 日`;
+  return thisYear ? day : `${date.getFullYear()} 年 ${day}`;
 }
 
 /** A direct child's name: its path without the root prefix. */
@@ -197,7 +208,7 @@ function comparisonArgs() {
 function dropStalePair(since) {
   if (!state.pair || !since) return;
   state.pair = null;
-  showBanner('ok', '自选的两张快照已经不能用了，改回按时间范围对比。');
+  showBanner('ok', t('自选的两张快照已经不能用了，改回按时间范围对比。'));
 }
 
 async function load({ quiet = false } = {}) {
@@ -216,12 +227,12 @@ async function load({ quiet = false } = {}) {
       state.root = data.current.root;
       remember(STORE_ROOT, state.root);
       // Snapshots appeared while the first-run screen was waiting (the CLI).
-      if (state.guide === 'first' && ['hello', 'fast', 'pick'].includes(state.welcome)) {
+      if (state.guide === 'first' && ['language', 'fast', 'pick'].includes(state.welcome)) {
         state.welcome = null;
         state.guide = null;
       }
     } else if (state.welcome === null) {
-      state.welcome = 'hello';
+      state.welcome = 'language';
       state.guide = 'first';
     }
   } catch (err) {
@@ -246,7 +257,7 @@ async function pickFolder(startDir) {
   try {
     return await tauri.core.invoke('pick_folder', { startDir: startDir || null });
   } catch (err) {
-    reportProblem(`打不开选择目录的窗口：${err}`);
+    reportProblem(t('打不开选择目录的窗口：{err}', { err }));
     return null;
   }
 }
@@ -272,7 +283,7 @@ async function startSnapshot(path) {
     if (report === null) {
       // Cancelled: nothing was stored.
       if (firstRun) state.welcome = 'pick';
-      else showBanner('ok', '已取消，这次快照没有保存。');
+      else showBanner('ok', t('已取消，这次快照没有保存。'));
     } else {
       if (state.root !== report.root) {
         state.pair = null;
@@ -287,14 +298,19 @@ async function startSnapshot(path) {
       } else {
         showBanner(
           'ok',
-          `快照 #${report.snapshot_id} 已保存：${formatSize(report.total_size_bytes)}，` +
-            `${formatCount(report.dir_count)} 个目录，用时 ${formatDuration(report.scan_duration_ms)}。`,
+          t('快照 #{id} 已保存：{size}，{dirs} 个目录，用时 {time}。', {
+            id: report.snapshot_id,
+            size: formatSize(report.total_size_bytes),
+            dirs: formatCount(report.dir_count),
+            n: report.dir_count,
+            time: formatDuration(report.scan_duration_ms),
+          }),
         );
       }
     }
   } catch (err) {
     if (firstRun) state.welcome = 'pick';
-    reportProblem(`快照没有成功：${err}`);
+    reportProblem(t('快照没有成功：{err}', { err }));
   } finally {
     state.scan = null;
     render();
@@ -315,6 +331,7 @@ function refreshPage(options) {
   if (state.view === 'inspect') loadInspect(options);
   if (state.view === 'snapshots') loadSnapshots(options);
   if (state.view === 'settings') {
+    renderAppearance();
     loadAutoState();
     loadTrayState();
     loadFastScan();
@@ -375,19 +392,22 @@ function render() {
 }
 
 /**
- * First run, one page per step: hello → fast scans (when they can be set up
+ * First run, one page per step: the language → fast scans (when they can be set up
  * here) → pick a folder → scanning → the first snapshot is in, and every day?
  */
 function renderWelcome() {
   const step = state.welcome;
-  for (const page of ['hello', 'update', 'fast', 'pick', 'scan']) {
+  for (const page of ['language', 'update', 'fast', 'pick', 'scan']) {
     $(`welcome-${page}`).hidden = step !== page;
   }
   // The last page asks about daily snapshots; after an update it comes
   // without the first snapshot's line.
   $('welcome-done').hidden = step !== 'done' && step !== 'auto';
   document.querySelector('#welcome-done .done-strip').hidden = step === 'auto';
-  if (step === 'hello') ensureFastStep();
+  if (step === 'language') {
+    ensureFastStep();
+    renderLanguageOptions();
+  }
 
   // "Step n of N", counting only the pages this guide shows.
   const pages = guidePages();
@@ -402,7 +422,7 @@ function renderWelcome() {
     const bars = Array.from({ length: total }, (_, i) => el('i', { class: i < n ? 'is-on' : '' }));
     holder.replaceChildren(
       el('span', { class: 'onboard-seg', 'aria-hidden': 'true' }, ...bars),
-      `第 ${n} 步，共 ${total} 步`,
+      t('第 {n} 步，共 {total} 步', { n, total }),
     );
   }
 
@@ -417,7 +437,7 @@ function renderWelcome() {
     $('welcome-fast-error').textContent = problem || '';
     const on = $('welcome-fast-on');
     on.disabled = busy;
-    on.textContent = busy ? '等待 Windows 确认…' : problem ? '再试一次' : '开启快速扫描';
+    on.textContent = busy ? t('等待 Windows 确认…') : problem ? t('再试一次') : t('开启快速扫描');
     $('welcome-fast-skip').disabled = busy;
     $('welcome-fast-back').disabled = busy;
   }
@@ -427,9 +447,12 @@ function renderWelcome() {
   if (step === 'done' && state.firstReport) {
     const report = state.firstReport;
     $('welcome-done-facts').replaceChildren(
-      '第一张快照拍好了 · ',
+      t('第一张快照拍好了 · '),
       el('span', { class: 'mono', text: report.root }),
-      ` · ${formatSize(report.total_size_bytes)} · 用时 ${formatDuration(report.scan_duration_ms)}`,
+      t(' · {size} · 用时 {time}', {
+        size: formatSize(report.total_size_bytes),
+        time: formatDuration(report.scan_duration_ms),
+      }),
     );
   }
 }
@@ -454,16 +477,19 @@ function goWelcome(step) {
   render();
 }
 
-/** The pages with a step number in the guide showing. */
+/** The pages with a step number in the guide showing (the language page has none). */
 function guidePages() {
-  if (state.guide === 'upgrade') return state.guidePages;
+  if (state.guide === 'upgrade') return state.guidePages.filter((page) => page !== 'language');
   return [...(state.fastStep ? ['fast'] : []), 'pick', 'done'];
 }
 
 /** The page after `from`; null when the guide is over. */
 function nextPage(from) {
-  if (state.guide === 'upgrade') return state.guidePages[state.guidePages.indexOf(from) + 1] || null;
-  if (from === 'hello') return state.fastStep ? 'fast' : 'pick';
+  if (state.guide === 'upgrade') {
+    if (from === 'update') return state.guidePages[0] || null;
+    return state.guidePages[state.guidePages.indexOf(from) + 1] || null;
+  }
+  if (from === 'language') return state.fastStep ? 'fast' : 'pick';
   if (from === 'fast') return 'pick';
   return null;
 }
@@ -473,8 +499,8 @@ function previousPage(from) {
     const at = state.guidePages.indexOf(from);
     return at > 0 ? state.guidePages[at - 1] : 'update';
   }
-  if (from === 'fast') return 'hello';
-  return state.fastStep ? 'fast' : 'hello';
+  if (from === 'fast') return 'language';
+  return state.fastStep ? 'fast' : 'language';
 }
 
 function goNext(from) {
@@ -516,7 +542,8 @@ async function maybeShowUpgradeGuide() {
   } catch {
     // Not offered, then.
   }
-  state.guidePages = [fast ? 'fast' : null, dailyOff ? 'auto' : null].filter(Boolean);
+  // The language is new for everyone; the other two only where they apply.
+  state.guidePages = ['language', fast ? 'fast' : null, dailyOff ? 'auto' : null].filter(Boolean);
   if (!state.guidePages.length) {
     tauri.core.invoke('mark_guide_seen').catch(() => {});
     return false;
@@ -573,27 +600,27 @@ function buildWelcomeOptions() {
   if (roots.home) {
     options.push({
       id: 'home',
-      title: '我的用户文件夹',
+      title: t('我的用户文件夹'),
       path: roots.home,
-      desc: '文档、下载、桌面和各个程序的数据都在这里。推荐从这里开始。',
+      desc: t('文档、下载、桌面和各个程序的数据都在这里。推荐从这里开始。'),
     });
   }
   if (roots.system_drive) {
     options.push({
       id: 'drive',
-      title: `整个 ${roots.system_drive.replace(/[:\\/]+$/, '')} 盘`,
+      title: t('整个 {letter} 盘', { letter: roots.system_drive.replace(/[:\\/]+$/, '') }),
       path: roots.system_drive,
-      desc: '最全面，第一次扫描会久一些。',
+      desc: t('最全面，第一次扫描会久一些。'),
     });
   }
   options.push({
     id: 'other',
-    title: '其他目录',
+    title: t('其他目录'),
     path: null,
-    desc: '点下面的按钮后，从文件夹选择框里挑一个。',
+    desc: t('点下面的按钮后，从文件夹选择框里挑一个。'),
   });
 
-  state.firstChoice = options[0].id;
+  if (!options.some((option) => option.id === state.firstChoice)) state.firstChoice = options[0].id;
   $('welcome-options').replaceChildren(
     ...options.map((option) => {
       const input = el('input', { type: 'radio', name: 'first-root', value: option.id });
@@ -627,7 +654,8 @@ function renderScan() {
   const scanning = Boolean(scan);
   const cancelling = scanning && scan.cancelling;
   const current = state.data && state.data.current;
-  const counted = scanning && scan.visited ? `已扫描 ${formatCount(scan.visited)} 个文件和目录` : '';
+  const counted =
+    scanning && scan.visited ? t('已扫描 {count} 个文件和目录', { count: formatCount(scan.visited) }) : '';
   const fastReady = Boolean(
     fastScan.state && fastScan.state.enabled && fastScan.state.setup !== 'missing',
   );
@@ -635,19 +663,19 @@ function renderScan() {
   // Toolbar of the overview page.
   let status = '';
   if (cancelling) {
-    status = '正在取消…';
+    status = t('正在取消…');
   } else if (scanning) {
     // Name the folder only when it is not the one on screen.
     const elsewhere = current && scan.path !== current.root ? scan.path : '';
-    if (counted) status = elsewhere ? `${elsewhere}：${counted}…` : `${counted}…`;
-    else status = elsewhere ? `正在扫描 ${elsewhere}…` : '正在扫描…';
+    if (counted) status = elsewhere ? t('{path}：{counted}…', { path: elsewhere, counted }) : `${counted}…`;
+    else status = elsewhere ? t('正在扫描 {path}…', { path: elsewhere }) : t('正在扫描…');
   } else if (current) {
-    status = `上次快照：${formatWhen(current.latest.created_at, new Date())}`;
+    status = t('上次快照：{when}', { when: formatWhen(current.latest.created_at, new Date()) });
   }
   $('scan-status').textContent = status;
   const now = $('snapshot-now');
   now.disabled = scanning;
-  now.textContent = scanning ? '正在快照…' : '立即快照';
+  now.textContent = scanning ? t('正在快照…') : t('立即快照');
   const cancel = $('snapshot-cancel');
   cancel.hidden = !scanning;
   cancel.disabled = cancelling;
@@ -657,7 +685,7 @@ function renderScan() {
   $('sn-scan-status').textContent = scanning ? status : '';
   const snapshotHere = $('sn-snapshot');
   snapshotHere.disabled = scanning || Boolean(snaps.working);
-  snapshotHere.textContent = scanning ? '正在快照…' : '立即快照';
+  snapshotHere.textContent = scanning ? t('正在快照…') : t('立即快照');
   const cancelHere = $('sn-cancel');
   cancelHere.hidden = !scanning;
   cancelHere.disabled = cancelling;
@@ -667,7 +695,7 @@ function renderScan() {
   }
 
   // The settings page can start a scan too ("添加目录").
-  $('st-scan-status').textContent = scanning ? status || `正在扫描 ${scan.path}…` : '';
+  $('st-scan-status').textContent = scanning ? status || t('正在扫描 {path}…', { path: scan.path }) : '';
   $('st-add').disabled = scanning || Boolean(snaps.working);
   const cancelThere = $('st-cancel');
   cancelThere.hidden = !scanning;
@@ -677,13 +705,13 @@ function renderScan() {
   $('welcome-start').disabled = scanning || !state.firstChoice;
   $('welcome-scan-path').textContent = scanning ? scan.path : '';
   $('welcome-scan-count').textContent = counted
-    ? `${counted}。`
+    ? t('{counted}。', { counted })
     : scanning && fastReady
-      ? '正在读取磁盘索引…'
+      ? t('正在读取磁盘索引…')
       : '';
   const stop = $('welcome-cancel');
   stop.disabled = cancelling;
-  stop.textContent = cancelling ? '正在取消…' : '取消';
+  stop.textContent = cancelling ? t('正在取消…') : t('取消');
 }
 
 function renderRange() {
@@ -721,11 +749,11 @@ function dirName(path, root, { removed = false, className = 'dir-name' } = {}) {
 /** "多了 X" / "少了 X" / "没有变化" as a page title. */
 function renderDeltaTitle(title, delta) {
   if (delta > 0) {
-    title.replaceChildren('多了 ', el('span', { class: 'grow', text: formatSize(delta) }));
+    title.replaceChildren(t('多了 '), el('span', { class: 'grow', text: formatSize(delta) }));
   } else if (delta < 0) {
-    title.replaceChildren('少了 ', el('span', { class: 'shrink', text: formatSize(-delta) }));
+    title.replaceChildren(t('少了 '), el('span', { class: 'shrink', text: formatSize(-delta) }));
   } else {
-    title.replaceChildren('没有变化');
+    title.replaceChildren(t('没有变化'));
   }
 }
 
@@ -734,7 +762,7 @@ function renderContent(current) {
   $('root-path').textContent = current.root;
   const rootButton = $('root-button');
   rootButton.title = current.root;
-  rootButton.setAttribute('aria-label', `切换追踪的目录，当前 ${current.root}`);
+  rootButton.setAttribute('aria-label', t('切换追踪的目录，当前 {root}', { root: current.root }));
   renderRange();
 
   const comparison = current.comparison;
@@ -758,12 +786,14 @@ function renderSingle(current, now) {
     renderMethodChanged(current, now);
     return;
   }
-  $('hero-caption').textContent =
-    `只有一张快照 · #${latest.snapshot_id} · ${formatWhen(latest.created_at, now)}`;
-  $('hero-title').replaceChildren(`现在 ${formatSize(latest.total_size_bytes)}`);
+  $('hero-caption').textContent = t('只有一张快照 · #{id} · {when}', {
+    id: latest.snapshot_id,
+    when: formatWhen(latest.created_at, now),
+  });
+  $('hero-title').replaceChildren(t('现在 {size}', { size: formatSize(latest.total_size_bytes) }));
   $('hero-summary').replaceChildren(
     el('span', { class: 'mono', text: current.root }),
-    ' 只有这一张快照，还比不出变化。过一段时间再点“立即快照”，这里就会列出变大和变小的目录。',
+    t(' 只有这一张快照，还比不出变化。过一段时间再点“立即快照”，这里就会列出变大和变小的目录。'),
   );
 }
 
@@ -773,8 +803,11 @@ function renderSingle(current, now) {
  */
 function renderMethodChanged(current, now) {
   const latest = current.latest;
-  $('hero-caption').textContent = `快照 #${latest.snapshot_id} · ${formatWhen(latest.created_at, now)}`;
-  $('hero-title').replaceChildren(`现在 ${formatSize(latest.total_size_bytes)}`);
+  $('hero-caption').textContent = t('快照 #{id} · {when}', {
+    id: latest.snapshot_id,
+    when: formatWhen(latest.created_at, now),
+  });
+  $('hero-title').replaceChildren(t('现在 {size}', { size: formatSize(latest.total_size_bytes) }));
   $('hero-summary').replaceChildren();
 }
 
@@ -783,26 +816,32 @@ function renderMethodChanged(current, now) {
  * window info of the result; it is absent for a hand-picked pair.
  */
 function describeWindow(beforeIso, afterIso, since, now) {
-  if (!since) return '自选的两张快照';
-  const words = RANGES.find((r) => r.id === state.since).words;
+  if (!since) return t('自选的两张快照');
+  const words = t(RANGES.find((r) => r.id === state.since).words);
   const after = new Date(afterIso);
   const span = after - new Date(beforeIso);
 
   if (since.used_earliest) {
-    return `记录还不到 ${words}，从最早的一张算起`;
+    return t('记录还不到 {words}，从最早的一张算起', { words });
   }
   // The window ends at the latest snapshot, which may itself be old.
-  const lead = now - after < 86_400_000 ? '过去' : '上次快照之前的';
+  const recent = now - after < 86_400_000;
   if (span > since.requested_seconds * 1000 * 1.25) {
-    return `${lead} ${formatSpan(span)}（${words}前没有快照，取了更早的一张）`;
+    const longer = { span: formatSpan(span), words };
+    return recent
+      ? t('过去 {span}（{words}前没有快照，取了更早的一张）', longer)
+      : t('上次快照之前的 {span}（{words}前没有快照，取了更早的一张）', longer);
   }
-  return `${lead} ${words}`;
+  return recent ? t('过去 {words}', { words }) : t('上次快照之前的 {words}', { words });
 }
 
 function renderHero(current, diff, now) {
-  const pair =
-    `快照 #${diff.before.snapshot_id}（${formatWhen(diff.before.created_at, now)}）` +
-    `→ #${diff.after.snapshot_id}（${formatWhen(diff.after.created_at, now)}）`;
+  const pair = t('快照 #{a}（{whenA}）→ #{b}（{whenB}）', {
+    a: diff.before.snapshot_id,
+    whenA: formatWhen(diff.before.created_at, now),
+    b: diff.after.snapshot_id,
+    whenB: formatWhen(diff.after.created_at, now),
+  });
   const covered = describeWindow(diff.before.created_at, diff.after.created_at, diff.since, now);
   $('hero-caption').textContent = `${covered} · ${pair}`;
 
@@ -815,33 +854,33 @@ function renderHero(current, diff, now) {
   const sameRounded = before === after;
   const parts = [el('span', { class: 'mono', text: current.root })];
   if (delta > 0) {
-    parts.push(sameRounded ? ` 现在 ${after}` : ` 从 ${before} 增长到 ${after}`);
+    parts.push(sameRounded ? t(' 现在 {after}', { after }) : t(' 从 {before} 增长到 {after}', { before, after }));
     const top = diff.grew[0];
     if (top) {
       parts.push(
-        '，其中 ',
+        t('，其中 '),
         dirName(top.path, current.root, { className: 'summary-name' }),
-        ` 多了 ${formatSize(top.delta_bytes)}`,
+        t(' 多了 {size}', { size: formatSize(top.delta_bytes) }),
       );
     }
   } else if (delta < 0) {
-    parts.push(sameRounded ? ` 现在 ${after}` : ` 从 ${before} 减少到 ${after}`);
+    parts.push(sameRounded ? t(' 现在 {after}', { after }) : t(' 从 {before} 减少到 {after}', { before, after }));
     const top = diff.shrank[0];
     if (top) {
       parts.push(
-        '，其中 ',
+        t('，其中 '),
         dirName(top.path, current.root, {
           removed: top.state === 'removed',
           className: 'summary-name',
         }),
-        ` 少了 ${formatSize(-top.delta_bytes)}`,
+        t(' 少了 {size}', { size: formatSize(-top.delta_bytes) }),
       );
     }
   } else {
-    parts.push(` 还是 ${after}`);
-    if (diff.grew.length || diff.shrank.length) parts.push('，里面有增有减，正好抵消');
+    parts.push(t(' 还是 {after}', { after }));
+    if (diff.grew.length || diff.shrank.length) parts.push(t('，里面有增有减，正好抵消'));
   }
-  parts.push('。');
+  parts.push(t('。'));
   $('hero-summary').replaceChildren(...parts);
 }
 
@@ -855,9 +894,9 @@ function renderChart(comparison, now) {
   const unit = unitIndex(Math.max(maxUp, maxDown));
   const divisor = 1024 ** unit;
 
-  let caption = `每次快照相比上一次的变化（${UNITS[unit]}）`;
+  let caption = t('每次快照相比上一次的变化（{unit}）', { unit: UNITS[unit] });
   if (comparison.total_steps > steps.length) {
-    caption += ` · 只画最近 ${steps.length} 次，这段时间共 ${comparison.total_steps} 次`;
+    caption += t(' · 只画最近 {shown} 次，这段时间共 {total} 次', { shown: steps.length, total: comparison.total_steps });
   }
   $('chart-caption').textContent = caption;
 
@@ -900,8 +939,9 @@ function renderChart(comparison, now) {
       {
         class: 'chart-col',
         title:
-          `快照 #${step.snapshot_id} · ${formatWhen(step.created_at, now)}\n` +
-          `${formatDelta(delta)}，共 ${formatSize(step.size_bytes)}`,
+          t('快照 #{id} · {when}', { id: step.snapshot_id, when: formatWhen(step.created_at, now) }) +
+          '\n' +
+          t('{delta}，共 {size}', { delta: formatDelta(delta), size: formatSize(step.size_bytes) }),
       },
       el('div', { class: `chart-value ${tone}`, text: label(delta) }),
       el('div', { class: 'chart-up' }, delta > 0 ? bar : null),
@@ -913,8 +953,8 @@ function renderChart(comparison, now) {
   chart.replaceChildren(...columns);
   chart.setAttribute(
     'aria-label',
-    `${steps.length} 次快照的变化：` +
-      steps.map((s) => `${formatWhen(s.created_at, now)} ${formatDelta(s.delta_bytes)}`).join('，'),
+    t('{n} 次快照的变化：', { n: steps.length }) +
+      steps.map((s) => `${formatWhen(s.created_at, now)} ${formatDelta(s.delta_bytes)}`).join(t('，')),
   );
 }
 
@@ -926,13 +966,17 @@ function renderTable(kind, entries, root) {
   if (entries.length === 0) {
     $(`${kind}-count`).textContent = '';
     more.hidden = true;
-    const text = kind === 'grew' ? '这段时间没有变大的目录。' : '这段时间没有变小的目录。';
+    const text = kind === 'grew' ? t('这段时间没有变大的目录。') : t('这段时间没有变小的目录。');
     rows.replaceChildren(el('tr', null, el('td', { class: 'none', colspan: '4', text })));
     return;
   }
 
   const total = entries.reduce((sum, entry) => sum + entry.delta_bytes, 0);
-  $(`${kind}-count`).textContent = `${entries.length} 个 · ${formatDelta(total)}`;
+  $(`${kind}-count`).textContent = t('{count} 个 · {delta}', {
+    count: entries.length,
+    n: entries.length,
+    delta: formatDelta(total),
+  });
 
   // Entries arrive sorted, biggest change first.
   const biggest = Math.abs(entries[0].delta_bytes);
@@ -944,8 +988,8 @@ function renderTable(kind, entries, root) {
       fill.style.width = `${Math.max(2, share)}%`;
 
       let pill = null;
-      if (entry.state === 'added') pill = el('span', { class: 'pill pill-added', text: '新增' });
-      if (entry.state === 'removed') pill = el('span', { class: 'pill pill-removed', text: '已删除' });
+      if (entry.state === 'added') pill = el('span', { class: 'pill pill-added', text: t('新增') });
+      if (entry.state === 'removed') pill = el('span', { class: 'pill pill-removed', text: t('已删除') });
 
       const name = dirName(entry.path, root, { removed: entry.state === 'removed' });
       return el(
@@ -968,16 +1012,28 @@ function renderTable(kind, entries, root) {
   );
 
   more.hidden = entries.length <= TABLE_PREVIEW_ROWS;
-  more.textContent = state.expanded[kind] ? '只看前几个' : `显示全部 ${entries.length} 个`;
+  more.textContent = state.expanded[kind]
+    ? t('只看前几个')
+    : t('显示全部 {count} 个', { count: entries.length, n: entries.length });
 }
 
 function renderFoot(latest, now) {
-  $('foot-snapshot').textContent =
-    `快照 #${latest.snapshot_id} · ${formatWhen(latest.created_at, now)} · 用时 ${formatDuration(latest.scan_duration_ms)}`;
-  $('foot-counts').textContent =
-    `${formatCount(latest.dir_count)} 个目录 · ${formatCount(latest.file_count)} 个文件`;
+  $('foot-snapshot').textContent = t('快照 #{id} · {when} · 用时 {time}', {
+    id: latest.snapshot_id,
+    when: formatWhen(latest.created_at, now),
+    time: formatDuration(latest.scan_duration_ms),
+  });
+  $('foot-counts').textContent = t('{dirs} 个目录 · {files} 个文件', {
+    dirs: formatCount(latest.dir_count),
+    dirCount: latest.dir_count,
+    files: formatCount(latest.file_count),
+    fileCount: latest.file_count,
+  });
   $('foot-skipped').hidden = latest.skipped_count === 0;
-  $('foot-skipped-text').textContent = `${formatCount(latest.skipped_count)} 项读取不了，未计入`;
+  $('foot-skipped-text').textContent = t('{count} 项读取不了，未计入', {
+    count: formatCount(latest.skipped_count),
+    n: latest.skipped_count,
+  });
 }
 
 // ── banner ───────────────────────────────────────────────────────────
@@ -1074,8 +1130,8 @@ function openRootMenu() {
   const add = el(
     'button',
     { type: 'button', class: 'menu-item', role: 'menuitem' },
-    el('span', { text: '添加其他目录…' }),
-    el('span', { class: 'menu-item-sub', text: '选一个目录，拍下它的第一张快照' }),
+    el('span', { text: t('添加其他目录…') }),
+    el('span', { class: 'menu-item-sub', text: t('选一个目录，拍下它的第一张快照') }),
   );
   add.disabled = Boolean(state.scan);
   add.addEventListener('click', async () => {
@@ -1179,7 +1235,7 @@ function initWindowControls() {
       return;
     }
     document.body.classList.toggle('is-maximized', maximized);
-    const label = maximized ? '向下还原' : '最大化';
+    const label = maximized ? t('向下还原') : t('最大化');
     $('win-max').setAttribute('aria-label', label);
     $('win-max').title = label;
   };
@@ -1223,7 +1279,7 @@ function init() {
   $('banner-close').addEventListener('click', hideBanner);
 
   if (!tauri || !tauri.core) {
-    state.error = '这个页面要在 DiskDrift 应用里打开。';
+    state.error = t('这个页面要在 DiskDrift 应用里打开。');
     render();
     $('ov-retry').hidden = true;
     return;
@@ -1236,21 +1292,7 @@ function init() {
   initSnapshots();
   initSettings();
 
-  const custom = el('button', {
-    type: 'button',
-    class: 'segmented-extra',
-    'data-since': 'custom',
-    text: '自选两个快照',
-  });
-  custom.addEventListener('click', () => showView('snapshots'));
-  $('range').replaceChildren(
-    ...RANGES.map((range) => {
-      const button = el('button', { type: 'button', 'data-since': range.id, text: range.words });
-      button.addEventListener('click', () => chooseRange(range.id));
-      return button;
-    }),
-    custom,
-  );
+  buildRange();
 
   $('ov-retry').addEventListener('click', () => load());
   $('snapshot-now').addEventListener('click', () => {
@@ -1260,9 +1302,9 @@ function init() {
 
   $('snapshot-cancel').addEventListener('click', cancelSnapshot);
 
-  $('welcome-begin').addEventListener('click', async () => {
+  $('welcome-language-go').addEventListener('click', async () => {
     await ensureFastStep();
-    goNext('hello');
+    goNext('language');
   });
   $('welcome-update-go').addEventListener('click', () => goNext('update'));
   $('welcome-update-skip').addEventListener('click', finishGuide);
@@ -1300,9 +1342,140 @@ function init() {
     if (!state.scan) refresh();
   });
 
+  darkQuery.addEventListener('change', applyTheme);
   playSplash();
-  load().then(async () => {
-    if (!(await maybeShowUpgradeGuide())) checkFastHint();
+  loadAppearance()
+    .then(() => load())
+    .then(async () => {
+      if (!(await maybeShowUpgradeGuide())) checkFastHint();
+    });
+}
+
+/** The time windows above the overview: 24 hours, 7 days, 30 days, or two picked by hand. */
+function buildRange() {
+  const custom = el('button', {
+    type: 'button',
+    class: 'segmented-extra',
+    'data-since': 'custom',
+    text: t('自选两个快照'),
   });
+  custom.addEventListener('click', () => showView('snapshots'));
+  $('range').replaceChildren(
+    ...RANGES.map((range) => {
+      const button = el('button', { type: 'button', 'data-since': range.id, text: t(range.words) });
+      button.addEventListener('click', () => chooseRange(range.id));
+      return button;
+    }),
+    custom,
+  );
+  renderRange();
+}
+
+// ── look and language ────────────────────────────────────────────────
+
+const appearance = {
+  theme: 'system', // 'system' | 'light' | 'dark'
+  language: 'system', // 'system' | 'zh-CN' | 'en'
+  lang: 'zh', // what the language setting means here: 'zh' | 'en'
+  system_lang: 'zh', // the system's own
+  error: null,
+  busy: false,
+};
+const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+
+function applyTheme() {
+  const dark = appearance.theme === 'dark' || (appearance.theme === 'system' && darkQuery.matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+}
+
+/** Read the theme and the language before anything is drawn. */
+async function loadAppearance() {
+  try {
+    Object.assign(appearance, await tauri.core.invoke('appearance'));
+  } catch {
+    // The defaults, then.
+  }
+  I18N.lang = appearance.lang;
+  applyTheme();
+  applyStaticText();
+  if (I18N.lang !== 'zh') {
+    buildRange();
+    buildSpaceColors();
+    buildDriveWindows();
+  }
+}
+
+/** Change the theme or the language; the whole page follows at once. */
+async function setAppearance(theme, language) {
+  if (appearance.busy) return;
+  appearance.busy = true;
+  try {
+    const result = await tauri.core.invoke('set_appearance', { theme, language });
+    Object.assign(appearance, result);
+    appearance.error = null;
+  } catch (err) {
+    appearance.error = String(err);
+  }
+  appearance.busy = false;
+  applyTheme();
+  if (appearance.lang !== I18N.lang) {
+    I18N.lang = appearance.lang;
+    relabel();
+  }
+  renderAppearance();
+  if (state.welcome === 'language') renderLanguageOptions();
+}
+
+/** Everything in the language now on: the page's own text and what is drawn. */
+function relabel() {
+  applyStaticText();
+  buildRange();
+  buildSpaceColors();
+  buildDriveWindows();
+  render();
+  renderFastHint();
+  renderFastScan();
+  renderTrayCard();
+  renderWelcomeAuto();
+  if (state.data) renderAutoCard(new Date());
+  if (drv.page || drv.error) renderDrives();
+  if (sp.page || sp.error) renderSpace();
+  if (state.drill || state.drillError) renderInspect();
+  if (snaps.list || snaps.error) renderSnapshots();
+  // The window buttons' labels depend on the window's state too.
+  window.dispatchEvent(new Event('resize'));
+}
+
+/** A language in its own words. */
+function languageName(lang) {
+  return lang === 'en' ? 'English' : '简体中文';
+}
+
+/** The first page of the first run: which language, written in both. */
+function renderLanguageOptions() {
+  const choices = [
+    { id: 'system', title: '跟随系统 · Use the system language', desc: t('现在是 {name}', { name: languageName(appearance.system_lang) }) },
+    { id: 'zh-CN', title: '简体中文', desc: null },
+    { id: 'en', title: 'English', desc: null },
+  ];
+  $('welcome-languages').replaceChildren(
+    ...choices.map((choice) => {
+      const input = el('input', { type: 'radio', name: 'first-language', value: choice.id });
+      input.checked = choice.id === appearance.language;
+      input.disabled = appearance.busy;
+      input.addEventListener('change', () => setAppearance(appearance.theme, choice.id));
+      return el(
+        'label',
+        { class: 'option' },
+        input,
+        el(
+          'span',
+          { class: 'option-text' },
+          el('span', { class: 'option-title', text: choice.title }),
+          choice.desc ? el('span', { class: 'option-desc', text: choice.desc }) : null,
+        ),
+      );
+    }),
+  );
 }
 

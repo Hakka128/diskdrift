@@ -76,7 +76,7 @@ function renderSpace() {
     return;
   }
   if (!page) {
-    $('sp-notice-text').textContent = '还没有快照。';
+    $('sp-notice-text').textContent = t('还没有快照。');
     return;
   }
   const now = new Date();
@@ -121,33 +121,34 @@ function goSpaceDir(path) {
 }
 
 function renderSpaceHead(page, now) {
-  let caption = `快照 #${page.snapshot_id} · ${formatWhen(page.created_at, now)}`;
-  if (page.compared_with) caption += ` · 和 ${formatDay(page.compared_with.created_at, now)} 相比`;
+  let caption = t('快照 #{id} · {when}', { id: page.snapshot_id, when: formatWhen(page.created_at, now) });
+  if (page.compared_with) caption += t(' · 和 {day} 相比', { day: formatDay(page.compared_with.created_at, now) });
   $('sp-caption').textContent = caption;
 
   const top = page.children[0];
   const title = $('sp-title');
   if (!top || page.total_bytes === 0) {
-    title.replaceChildren('一共 ', el('span', { class: 'grow', text: formatSize(page.total_bytes) }));
-    $('sp-summary').replaceChildren(el('span', { class: 'mono', text: page.dir }), ' 里没有子目录。');
+    title.replaceChildren(t('一共 '), el('span', { class: 'grow', text: formatSize(page.total_bytes) }));
+    $('sp-summary').replaceChildren(el('span', { class: 'mono', text: page.dir }), t(' 里没有子目录。'));
     return;
   }
   const name = childName(top.path, page.dir);
   const share = Math.round((top.size_bytes / page.total_bytes) * 100);
-  title.replaceChildren(`${name} 占了 `, el('span', { class: 'grow', text: `${share}%` }));
+  title.replaceChildren(t('{name} 占了 ', { name }), el('span', { class: 'grow', text: `${share}%` }));
 
   const parts = [
     el('span', { class: 'mono', text: childName(page.dir, page.trail.length > 1 ? page.root : '') }),
-    ` 一共 ${formatSize(page.total_bytes)}，其中 `,
+    t(' 一共 {size}，其中 ', { size: formatSize(page.total_bytes) }),
     dirName(top.path, page.dir, { className: 'summary-name' }),
     ` ${formatSize(top.size_bytes)}`,
   ];
   if (top.change_bytes) {
+    const change = { days: page.window_days, size: formatSize(Math.abs(top.change_bytes)) };
     parts.push(
-      `，过去 ${page.window_days} 天${top.change_bytes > 0 ? '多了' : '少了'} ${formatSize(Math.abs(top.change_bytes))}`,
+      top.change_bytes > 0 ? t('，过去 {days} 天多了 {size}', change) : t('，过去 {days} 天少了 {size}', change),
     );
   }
-  parts.push('。');
+  parts.push(t('。'));
   $('sp-summary').replaceChildren(...parts);
 }
 
@@ -161,7 +162,7 @@ function treemapItems(page) {
     change: child.change_bytes,
   }));
   if (page.loose_files_bytes > 0) {
-    items.push({ kind: 'loose', name: '直接放在这里的文件', size: page.loose_files_bytes, change: null });
+    items.push({ kind: 'loose', name: t('直接放在这里的文件'), size: page.loose_files_bytes, change: null });
   }
   items.sort((a, b) => b.size - a.size);
   const total = items.reduce((sum, item) => sum + item.size, 0);
@@ -177,7 +178,7 @@ function treemapItems(page) {
     const allDirs = rest.every((item) => item.kind === 'dir');
     keep.push({
       kind: 'rest',
-      name: allDirs ? `其他 ${rest.length} 个目录` : `其他 ${rest.length} 项`,
+      name: allDirs ? t('其他 {n} 个目录', { n: rest.length }) : t('其他 {n} 项', { n: rest.length }),
       size: rest.reduce((sum, item) => sum + item.size, 0),
       change: page.compared_with ? rest.reduce((sum, item) => sum + (item.change || 0), 0) : null,
     });
@@ -264,13 +265,14 @@ function renderTreemap() {
 
   map.setAttribute(
     'aria-label',
-    `${page.dir} 的空间分布：块的面积是大小` + (page.compared_with ? `，颜色是过去 ${page.window_days} 天的变化` : ''),
+    t('{dir} 的空间分布：块的面积是大小', { dir: page.dir }) +
+      (page.compared_with ? t('，颜色是过去 {days} 天的变化', { days: page.window_days }) : ''),
   );
   map.replaceChildren(
     ...squarify(items, width, height).map(({ item, x, y, w, h }) => {
       const label =
-        `${item.name}，${formatSize(item.size)}` +
-        (item.change ? `，${page.window_days} 天 ${changeWords(item.change)}` : '');
+        t('{name}，{size}', { name: item.name, size: formatSize(item.size) }) +
+        (item.change ? t('，{days} 天 {change}', { days: page.window_days, change: changeWords(item.change) }) : '');
       const recycled = item.kind === 'dir' && sp.recycled.has(item.path);
       const tile = el(item.kind === 'loose' ? 'div' : 'button', {
         class: `tile ${tileTone(item, maxAbs)}${recycled ? ' is-recycled' : ''}`,
@@ -290,7 +292,12 @@ function renderTreemap() {
         parts.push(
           el('span', { class: 'tile-name tile-big', text: item.name }),
           el('span', { class: 'tile-size tile-line', text: formatSize(item.size) }),
-          item.change ? el('span', { class: 'tile-change tile-line', text: `${page.window_days} 天 ${changeWords(item.change)}` }) : null,
+          item.change
+            ? el('span', {
+                class: 'tile-change tile-line',
+                text: t('{days} 天 {change}', { days: page.window_days, change: changeWords(item.change) }),
+              })
+            : null,
         );
       } else if (w >= 80 && h >= 52) {
         parts.push(
@@ -331,7 +338,9 @@ function renderFiles(page, now) {
         el('td', {
           class: 'none',
           colspan: '5',
-          text: page.files_recorded ? '这里没有文件。' : '这张快照拍于更新之前，没有记录文件；下次快照之后就有了。',
+          text: page.files_recorded
+            ? t('这里没有文件。')
+            : t('这张快照拍于更新之前，没有记录文件；下次快照之后就有了。'),
         }),
       ),
     );
@@ -342,7 +351,7 @@ function renderFiles(page, now) {
   rows.replaceChildren(
     ...shown.map((file) => {
       const path = filePath(file);
-      const where = file.dir === page.dir ? '（就在这个目录里）' : childName(file.dir, page.dir);
+      const where = file.dir === page.dir ? t('（就在这个目录里）') : childName(file.dir, page.dir);
       if (sp.recycled.has(path)) {
         return el(
           'tr',
@@ -351,7 +360,7 @@ function renderFiles(page, now) {
             'th',
             { scope: 'row', class: 'cell-file' },
             el('span', { class: 'recycled-name', text: file.name }),
-            el('span', { class: 'pill', text: '已移到回收站' }),
+            el('span', { class: 'pill', text: t('已移到回收站') }),
           ),
           el('td', { class: 'cell-where', text: where }),
           el('td', { text: formatSize(file.size_bytes) }),
@@ -359,11 +368,11 @@ function renderFiles(page, now) {
           el('td', {}),
         );
       }
-      const show = iconButton(`在资源管理器中显示 ${file.name}`, '在资源管理器中显示', [
+      const show = iconButton(t('在资源管理器中显示 {name}', { name: file.name }), t('在资源管理器中显示'), [
         ['path', { d: 'M3 6h6l2 2h10v11H3z' }],
       ]);
       show.addEventListener('click', () => showInExplorer(path));
-      const more = iconButton(`${file.name} 的更多操作`, '更多操作', [
+      const more = iconButton(t('{name} 的更多操作', { name: file.name }), t('更多操作'), [
         ['circle', { cx: 5, cy: 12, r: 1.6, fill: 'currentColor', stroke: 'none' }],
         ['circle', { cx: 12, cy: 12, r: 1.6, fill: 'currentColor', stroke: 'none' }],
         ['circle', { cx: 19, cy: 12, r: 1.6, fill: 'currentColor', stroke: 'none' }],
@@ -391,7 +400,9 @@ function renderFiles(page, now) {
     }),
   );
   more.hidden = files.length <= FILES_PREVIEW;
-  more.textContent = sp.allFiles ? `只看前 ${FILES_PREVIEW} 个` : `显示前 ${files.length} 个`;
+  more.textContent = sp.allFiles
+    ? t('只看前 {n} 个', { n: FILES_PREVIEW })
+    : t('显示前 {n} 个', { n: files.length });
 }
 
 /** A file's full path from its directory and name. */
@@ -467,16 +478,16 @@ async function openTileMenu(event, item) {
   const recycled = sp.recycled.has(item.path);
   const refusal = recycled ? null : await recycleRefusal(item.path);
   openContextMenu(clientX, clientY, `${childName(item.path, page.root)} · ${formatSize(item.size)}`, [
-    { label: '进入这一层', disabled: recycled, action: () => goSpaceDir(item.path) },
-    { label: '在目录下钻中查看', action: () => openInspect(item.path) },
-    { label: '在资源管理器中打开', disabled: recycled, action: () => openFolder(item.path) },
-    { label: '复制路径', action: () => copyPath(item.path) },
+    { label: t('进入这一层'), disabled: recycled, action: () => goSpaceDir(item.path) },
+    { label: t('在目录下钻中查看'), action: () => openInspect(item.path) },
+    { label: t('在资源管理器中打开'), disabled: recycled, action: () => openFolder(item.path) },
+    { label: t('复制路径'), action: () => copyPath(item.path) },
     '-',
     {
-      label: '移到回收站…',
+      label: t('移到回收站…'),
       danger: true,
       disabled: recycled || Boolean(refusal),
-      sub: recycled ? '已移到回收站' : refusal,
+      sub: recycled ? t('已移到回收站') : refusal,
       action: () => askRecycle({ path: item.path, size: item.size }),
     },
   ]);
@@ -486,11 +497,11 @@ async function openFileMenu(x, y, file) {
   const path = filePath(file);
   const refusal = await recycleRefusal(path);
   openContextMenu(x, y, `${file.name} · ${formatSize(file.size_bytes)}`, [
-    { label: '在资源管理器中显示', action: () => showInExplorer(path) },
-    { label: '复制路径', action: () => copyPath(path) },
+    { label: t('在资源管理器中显示'), action: () => showInExplorer(path) },
+    { label: t('复制路径'), action: () => copyPath(path) },
     '-',
     {
-      label: '移到回收站…',
+      label: t('移到回收站…'),
       danger: true,
       disabled: Boolean(refusal),
       sub: refusal,
@@ -526,7 +537,7 @@ async function copyPath(path) {
     document.execCommand('copy');
     scratch.remove();
   }
-  showBanner('ok', `已复制：${path}`);
+  showBanner('ok', t('已复制：{path}', { path }));
 }
 
 /**
@@ -546,13 +557,15 @@ async function askRecycle(target) {
     return;
   }
   const size = preview.is_dir ? target.size : preview.size_bytes;
-  $('recycle-title').textContent = `把 ${preview.name} 移到回收站？`;
-  $('recycle-size').textContent = formatSize(size || 0) + (preview.is_dir ? '（上次快照时）' : '');
+  $('recycle-title').textContent = t('把 {name} 移到回收站？', { name: preview.name });
+  $('recycle-size').textContent = formatSize(size || 0) + (preview.is_dir ? t('（上次快照时）') : '');
   $('recycle-where').textContent = preview.dir;
   $('recycle-when').textContent = preview.modified_at ? formatWhen(preview.modified_at, new Date()) : '—';
   $('recycle-warning').hidden = !preview.warning;
   $('recycle-warning-text').textContent = preview.warning || '';
-  $('recycle-note').textContent = `移到回收站后还能还原。要真正腾出这 ${formatSize(size || 0)}，还要清空回收站。`;
+  $('recycle-note').textContent = t('移到回收站后还能还原。要真正腾出这 {size}，还要清空回收站。', {
+    size: formatSize(size || 0),
+  });
   $('recycle-error').hidden = true;
 
   const dialog = $('recycle-dialog');
@@ -573,10 +586,10 @@ async function askRecycle(target) {
       dialog.close();
       if (moved) {
         sp.recycled.add(preview.path);
-        showBanner('ok', `已移到回收站：${preview.name}`);
+        showBanner('ok', t('已移到回收站：{name}', { name: preview.name }));
         if (sp.page) renderSpace();
       } else {
-        showBanner('ok', `没有删除 ${preview.name}。`);
+        showBanner('ok', t('没有删除 {name}。', { name: preview.name }));
       }
     } catch (err) {
       $('recycle-error').hidden = false;
@@ -589,15 +602,20 @@ async function askRecycle(target) {
   cancel.focus();
 }
 
-function initSpace() {
+/** 按 7 天 / 30 天变化着色 / 不着色, above the treemap. */
+function buildSpaceColors() {
   $('sp-color').replaceChildren(
     ...SPACE_COLORS.map((color) => {
-      const button = el('button', { type: 'button', 'data-days': String(color.days), text: color.words });
+      const button = el('button', { type: 'button', 'data-days': String(color.days), text: t(color.words) });
       button.addEventListener('click', () => chooseSpaceColor(color.days));
       return button;
     }),
   );
   renderSpaceColor();
+}
+
+function initSpace() {
+  buildSpaceColors();
   initRootButton('sp', () => sp.page && sp.page.root, () => {
     sp.dir = null;
     loadSpace();

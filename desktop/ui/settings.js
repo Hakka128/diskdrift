@@ -198,7 +198,11 @@ function renderSettings() {
           el('span', { class: 'mono st-path selectable', text: entry.root }),
           el('span', {
             class: 'quiet',
-            text: `${formatCount(entry.snapshot_count)} 个快照 · 上次是${formatWhen(entry.latest.created_at, now)}`,
+            text: t('{count} 个快照 · 上次是{when}', {
+              count: formatCount(entry.snapshot_count),
+              n: entry.snapshot_count,
+              when: formatWhen(entry.latest.created_at, now),
+            }),
           }),
         ),
         el('label', { class: 'st-root-auto' }, el('span', { class: 'soft', text: t('自动拍') }), toggle),
@@ -330,19 +334,20 @@ function renderAutoCard(now) {
   // means, and how the last automatic run went.
   const status = [];
   if (!known) {
-    if (!auto.error) status.push('正在读取…');
+    if (!auto.error) status.push(t('正在读取…'));
   } else if (!known.supported) {
-    status.push('这台电脑上不能自动拍：需要 Windows 的任务计划。');
+    status.push(t('这台电脑上不能自动拍：需要 Windows 的任务计划。'));
   } else if (known.active && frequency === 'weekly') {
-    status.push('每周在周一拍。');
+    status.push(t('每周在周一拍。'));
   }
   if (known && known.last_run) {
     const run = known.last_run;
-    const parts = [`上次自动运行是${formatWhen(run.at, now)}`];
-    if (run.taken) parts.push(`拍了 ${run.taken} 个目录`);
-    if (run.skipped) parts.push(`跳过 ${run.skipped} 个`);
-    if (run.failed) parts.push(`${run.failed} 个没成功`);
-    status.push(`${parts.join('，')}${run.note ? `（${run.note}）` : ''}。`);
+    const parts = [t('上次自动运行是{when}', { when: formatWhen(run.at, now) })];
+    if (run.taken) parts.push(t('拍了 {n} 个目录', { n: run.taken }));
+    if (run.skipped) parts.push(t('跳过 {n} 个', { n: run.skipped }));
+    if (run.failed) parts.push(t('{n} 个没成功', { n: run.failed }));
+    const line = parts.join(t('，'));
+    status.push(run.note ? t('{line}（{note}）。', { line, note: run.note }) : t('{line}。', { line }));
   }
   $('st-auto-status').hidden = status.length === 0;
   $('st-auto-status').textContent = status.join(' ');
@@ -350,8 +355,10 @@ function renderAutoCard(now) {
   const dev = $('st-auto-dev');
   dev.hidden = !(known && known.development_build);
   if (known) {
-    dev.textContent =
-      `这是开发版：任务指向 ${known.program}，这个文件被挪动或删掉后任务就会失效。安装版会指向安装位置。`;
+    dev.textContent = t(
+      '这是开发版：任务指向 {program}，这个文件被挪动或删掉后任务就会失效。安装版会指向安装位置。',
+      { program: known.program },
+    );
   }
 }
 
@@ -410,7 +417,9 @@ function renderTrayCard() {
   const dev = $('st-tray-dev');
   dev.hidden = !(known && known.development_build && known.start_in_tray);
   if (known) {
-    dev.textContent = `这是开发版：开机启动项指向 ${known.program}，这个文件被挪动或删掉后就不会启动了。`;
+    dev.textContent = t('这是开发版：开机启动项指向 {program}，这个文件被挪动或删掉后就不会启动了。', {
+      program: known.program,
+    });
   }
 }
 
@@ -487,15 +496,15 @@ function renderFastHint() {
   bar.setAttribute('role', step === 'refused' ? 'alert' : 'status');
   $('fast-hint-text').textContent =
     {
-      off: '快速扫描还没开启：整个 C 盘几秒就能扫完，现在逐个目录要几十秒。',
-      wait: '等待 Windows 确认…',
-      refused: fastScan.problem || '没有获得授权，仍逐个目录扫描。',
-      on: '快速扫描已开启，下次快照就会用上。',
+      off: t('快速扫描还没开启：整个 C 盘几秒就能扫完，现在逐个目录要几十秒。'),
+      wait: t('等待 Windows 确认…'),
+      refused: fastScan.problem || t('没有获得授权，仍逐个目录扫描。'),
+      on: t('快速扫描已开启，下次快照就会用上。'),
     }[step] || '';
   const action = $('fast-hint-action');
   action.hidden = step === 'on';
   action.disabled = step === 'wait';
-  action.textContent = step === 'refused' ? '再试一次' : '开启';
+  action.textContent = step === 'refused' ? t('再试一次') : t('开启');
   action.className = `btn ${step === 'refused' ? 'btn-outline' : 'btn-primary'} btn-small`;
   $('fast-hint-close').hidden = step === 'wait';
 }
@@ -529,24 +538,28 @@ function renderFastScan() {
   let primary = true;
   let trouble = fastScan.error || '';
   if (!known.enabled) {
-    text = '已关闭，逐个目录扫描。';
+    text = t('已关闭，逐个目录扫描。');
   } else if (known.setup === 'missing') {
     if (fastScan.problem) {
       trouble = fastScan.problem;
-      action = '再试一次';
+      action = t('再试一次');
       primary = false;
     } else {
-      text = '还需要管理员授权一次。授权之前仍逐个目录扫描。';
-      action = '授权';
+      text = t('还需要管理员授权一次。授权之前仍逐个目录扫描。');
+      action = t('授权');
     }
   } else {
-    text = '已授权。';
+    text = t('已授权。');
     if (known.last) {
-      text += `上次快速扫描：${formatWhen(known.last.at, new Date())}，${known.last.root} 用了 ${known.last.seconds.toFixed(1)} 秒。`;
+      text += t('上次快速扫描：{when}，{root} 用了 {secs} 秒。', {
+        when: formatWhen(known.last.at, new Date()),
+        root: known.last.root,
+        secs: known.last.seconds.toFixed(1),
+      });
     }
     if (known.setup === 'outdated') {
-      text += '快速扫描组件是旧版本，重新授权就会更新。';
-      action = '重新授权';
+      text += t('快速扫描组件是旧版本，重新授权就会更新。');
+      action = t('重新授权');
       primary = false;
     }
   }
@@ -558,7 +571,7 @@ function renderFastScan() {
   const other = $('st-fast-other');
   other.hidden = others.length === 0;
   other.textContent = others.length
-    ? `${others.join('、')} 不在本机的 NTFS 磁盘上，仍逐个目录扫描。`
+    ? t('{roots} 不在本机的 NTFS 磁盘上，仍逐个目录扫描。', { roots: others.join(t('、')), n: others.length })
     : '';
 
   const problem = $('st-fast-problem');
@@ -568,7 +581,7 @@ function renderFastScan() {
   const button = $('st-fast-setup');
   button.hidden = !action;
   button.disabled = fastScan.busy;
-  button.textContent = fastScan.busy ? '等待 Windows 确认…' : action;
+  button.textContent = fastScan.busy ? t('等待 Windows 确认…') : action;
   button.className = `btn ${primary ? 'btn-primary' : 'btn-outline'} btn-start`;
 
   // Set up or switched off elsewhere: the floating bar has nothing to offer.
@@ -587,14 +600,70 @@ function renderWelcomeAuto() {
   const note = $('welcome-auto-note');
   let text = '';
   if (auto.error) text = auto.error;
-  else if (known && !known.supported) text = '这台电脑上不能自动拍：需要 Windows 的任务计划。';
+  else if (known && !known.supported) text = t('这台电脑上不能自动拍：需要 Windows 的任务计划。');
   else if (known && known.problem) text = known.problem;
-  else if (known && known.active) text = `已经设好：每天 ${known.time} 自动拍。`;
+  else if (known && known.active) text = t('已经设好：每天 {time} 自动拍。', { time: known.time });
   note.hidden = !text;
   note.textContent = text;
 }
 
+// ── look and language ────────────────────────────────────────────────
+
+function renderAppearance() {
+  for (const button of $('st-theme').children) {
+    button.setAttribute('aria-pressed', String(button.dataset.choice === appearance.theme));
+    button.disabled = appearance.busy;
+  }
+  $('st-lang-text').textContent =
+    appearance.language === 'system'
+      ? t('跟随系统（{name}）', { name: languageName(appearance.system_lang) })
+      : languageName(appearance.lang);
+  $('st-lang').disabled = appearance.busy;
+  const problem = $('st-appearance-problem');
+  problem.hidden = !appearance.error;
+  problem.textContent = appearance.error || '';
+}
+
+/** 跟随系统 / 简体中文 / English, each language in its own words. */
+function openLanguageMenu() {
+  const choices = [
+    { id: 'system', label: t('跟随系统'), sub: languageName(appearance.system_lang) },
+    { id: 'zh-CN', label: '简体中文', lang: 'zh-CN' },
+    { id: 'en', label: 'English', lang: 'en' },
+  ];
+  const items = choices.map((choice) => {
+    const item = el(
+      'button',
+      {
+        type: 'button',
+        class: 'menu-item',
+        role: 'menuitemradio',
+        lang: choice.lang || null,
+        'aria-checked': String(choice.id === appearance.language),
+      },
+      el('span', { text: choice.label }),
+      choice.sub ? el('span', { class: 'menu-item-sub', text: choice.sub }) : null,
+    );
+    item.addEventListener('click', () => {
+      closeMenus();
+      $('st-lang').focus();
+      if (choice.id !== appearance.language) setAppearance(appearance.theme, choice.id);
+    });
+    return item;
+  });
+  openMenu($('st-lang'), $('st-lang-menu'), items);
+}
+
 function initSettings() {
+  for (const button of $('st-theme').children) {
+    button.addEventListener('click', () => {
+      if (button.dataset.choice !== appearance.theme) setAppearance(button.dataset.choice, appearance.language);
+    });
+  }
+  $('st-lang').addEventListener('click', () => {
+    if ($('st-lang-menu').hidden) openLanguageMenu();
+    else closeMenus();
+  });
   $('st-add').addEventListener('click', async () => {
     const current = state.data && state.data.current;
     const picked = await pickFolder(current ? current.root : null);
