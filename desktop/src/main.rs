@@ -7,10 +7,14 @@
 // No console window behind the app in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod auto;
 mod choice;
 mod drill;
+mod lock;
 mod messages;
 mod overview;
+mod scheduler;
+mod settings;
 mod snap_layout;
 mod snapshots;
 
@@ -45,22 +49,113 @@ struct AppState {
 }
 
 /// Held for as long as one command writes to the database; released on drop,
-/// whichever way the command ends.
-struct Writing(Arc<AtomicBool>);
+/// whichever way the command ends. It excludes the app's other commands
+/// (the flag) and other DiskDrift processes, such as the scheduled snapshot
+/// run (the lock file).
+struct Writing {
+    flag: Arc<AtomicBool>,
+    _lock: lock::WriterLock,
+}
 
 impl Writing {
     fn begin(state: &AppState) -> Result<Self, String> {
         if state.writing.swap(true, Ordering::SeqCst) {
             return Err("正在拍快照、清理或压缩，等它结束再试。".to_string());
         }
-        Ok(Self(state.writing.clone()))
+        let release = |message: String| {
+            state.writing.store(false, Ordering::SeqCst);
+            message
+        };
+        let data_dir = data_dir().map_err(|e| release(messages::describe(&e)))?;
+        match lock::WriterLock::try_acquire(&data_dir) {
+            Ok(Some(lock)) => Ok(Self {
+                flag: state.writing.clone(),
+                _lock: lock,
+            }),
+            Ok(None) => Err(release(
+                "另一个 DiskDrift 正在写数据库（多半是到点的自动快照），等它结束再试。".to_string(),
+            )),
+            Err(e) => Err(release(format!("数据目录用不了：{e}"))),
+        }
     }
 }
 
 impl Drop for Writing {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
+        self.flag.store(false, Ordering::SeqCst);
     }
+}
+
+/// The data directory, as an absolute path: the scheduled task is given this
+/// path and runs with another working directory and environment.
+fn data_dir() -> LibResult<PathBuf> {
+    let dir = config::data_dir(None)?;
+    Ok(std::path::absolute(&dir).unwrap_or(dir))
+}
+
+/// Automatic snapshots as they really are: the settings, the tracked roots
+/// and the scheduled task as the system has it.
+fn auto_state_now() -> Result<auto::AutoState, String> {
+    let data_dir = data_dir().map_err(|e| messages::describe(&e))?;
+    let settings = settings::load(&data_dir);
+    let roots = auto::tracked_roots(&data_dir).map_err(|e| messages::describe(&e))?;
+    let task = scheduler::query().map_err(|e| format!("读不了任务计划：{e}"))?;
+    let program = std::env::current_exe().map_err(|e| format!("找不到程序自己的位置：{e}"))?;
+    Ok(auto::describe(
+        &settings,
+        &roots,
+        task.as_ref(),
+        &program,
+        &data_dir,
+        auto::last_run(&data_dir),
+    ))
+}
+
+/// What the settings page shows about automatic snapshots.
+#[tauri::command(async)]
+fn auto_state() -> Result<auto::AutoState, String> {
+    auto_state_now()
+}
+
+/// Switch automatic snapshots on (create or update the scheduled task) or
+/// off (delete it). The task is the current user's and needs no
+/// administrator rights. The settings are saved only once the system agreed.
+#[tauri::command(async)]
+fn set_auto_snapshot(
+    enabled: bool,
+    frequency: String,
+    time: String,
+) -> Result<auto::AutoState, String> {
+    let frequency = settings::Frequency::parse(&frequency).ok_or("频率只能是每天或每周。")?;
+    let time = settings::TimeOfDay::parse(&time).ok_or("时间要写成 HH:MM。")?;
+    let data_dir = data_dir().map_err(|e| messages::describe(&e))?;
+
+    if enabled {
+        let program = std::env::current_exe().map_err(|e| format!("找不到程序自己的位置：{e}"))?;
+        let schedule = scheduler::Schedule { frequency, time };
+        scheduler::register(&program, &data_dir, schedule)
+            .map_err(|e| format!("创建自动快照任务没有成功：{e}"))?;
+    } else {
+        scheduler::remove().map_err(|e| format!("删除自动快照任务没有成功：{e}"))?;
+    }
+
+    let mut settings = settings::load(&data_dir);
+    settings.auto_snapshot = enabled;
+    settings.frequency = frequency;
+    settings.time = time;
+    settings::save(&data_dir, &settings).map_err(|e| format!("保存设置没有成功：{e}"))?;
+    auto_state_now()
+}
+
+/// Include a tracked root in the automatic snapshots, or leave it out. Its
+/// existing snapshots are untouched either way.
+#[tauri::command(async)]
+fn set_root_auto(root: String, automatic: bool) -> Result<auto::AutoState, String> {
+    let data_dir = data_dir().map_err(|e| messages::describe(&e))?;
+    let mut settings = settings::load(&data_dir);
+    settings.set_root_automatic(&root, automatic);
+    settings::save(&data_dir, &settings).map_err(|e| format!("保存设置没有成功：{e}"))?;
+    auto_state_now()
 }
 
 /// The comparison a page asks for: `since` uses the CLI's `--since` syntax
@@ -82,7 +177,7 @@ fn overview(
 ) -> Result<overview::Overview, String> {
     let build = || -> LibResult<overview::Overview> {
         let choice = choice_of(&since, pair)?;
-        let data_dir = config::data_dir(None)?;
+        let data_dir = data_dir()?;
         overview::build(&data_dir, root.as_deref(), choice)
     };
     build().map_err(|e| messages::describe(&e))
@@ -99,7 +194,7 @@ fn inspect(
 ) -> Result<Option<drill::Drill>, String> {
     let build = || -> LibResult<Option<drill::Drill>> {
         let choice = choice_of(&since, pair)?;
-        let data_dir = config::data_dir(None)?;
+        let data_dir = data_dir()?;
         drill::build(&data_dir, root.as_deref(), path.as_deref(), choice)
     };
     build().map_err(|e| messages::describe(&e))
@@ -123,7 +218,7 @@ fn snapshots(
     weekly_days: u32,
 ) -> Result<Option<snapshots::SnapshotList>, String> {
     let build = || -> LibResult<Option<snapshots::SnapshotList>> {
-        let data_dir = config::data_dir(None)?;
+        let data_dir = data_dir()?;
         let policy = retention_policy(recent_days, daily_days, weekly_days);
         snapshots::list(&data_dir, root.as_deref(), policy, now_ms())
     };
@@ -144,7 +239,7 @@ fn clean_up_snapshots(
 ) -> Result<i64, String> {
     let _writing = Writing::begin(&state)?;
     let run = || -> LibResult<snapshots::CleanUp> {
-        let data_dir = config::data_dir(None)?;
+        let data_dir = data_dir()?;
         let policy = retention_policy(recent_days, daily_days, weekly_days);
         snapshots::clean_up(&data_dir, policy, &previewed, now_ms())
     };
@@ -163,7 +258,7 @@ fn clean_up_snapshots(
 async fn compact_database(state: State<'_, AppState>) -> Result<snapshots::Compacted, String> {
     let _writing = Writing::begin(&state)?;
     let outcome = tauri::async_runtime::spawn_blocking(|| -> LibResult<snapshots::Compacted> {
-        let data_dir = config::data_dir(None)?;
+        let data_dir = data_dir()?;
         snapshots::compact(&data_dir)
     })
     .await;
@@ -242,7 +337,7 @@ fn run_snapshot(
     on_progress: &Channel<u64>,
     cancel: &AtomicBool,
 ) -> LibResult<JsonSnapshotReportV1> {
-    let data_dir = config::data_dir(None)?;
+    let data_dir = data_dir()?;
     let mut service = SnapshotService::new(data_dir)?;
 
     let mut last_report = Instant::now();
@@ -308,7 +403,37 @@ fn set_maximize_button_area(area: snap_layout::ButtonArea) {
     snap_layout::set_button_area(area);
 }
 
+/// The headless run Windows Task Scheduler starts: take the scheduled
+/// snapshots, note what happened, and return the exit code. No window, no
+/// webview, nothing left running.
+fn scheduled_run(arguments: &[String]) -> i32 {
+    let explicit = arguments
+        .iter()
+        .position(|argument| argument == scheduler::DATA_DIR_ARGUMENT)
+        .and_then(|at| arguments.get(at + 1))
+        .map(PathBuf::from);
+    let data_dir = match explicit {
+        Some(dir) => dir,
+        None => match data_dir() {
+            Ok(dir) => dir,
+            Err(_) => return 2,
+        },
+    };
+    let report = auto::run(&data_dir, now_ms(), auto::LOCK_PATIENCE);
+    // Best effort: the snapshots are what matters, the note is a courtesy.
+    let _ = auto::record(&data_dir, now_ms(), &report);
+    report.exit_code()
+}
+
 fn main() {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments
+        .iter()
+        .any(|argument| argument == scheduler::RUN_ARGUMENT)
+    {
+        std::process::exit(scheduled_run(&arguments));
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
@@ -329,6 +454,9 @@ fn main() {
             cancel_snapshot,
             pick_folder,
             first_run_roots,
+            auto_state,
+            set_auto_snapshot,
+            set_root_auto,
             set_maximize_button_area
         ])
         .run(tauri::generate_context!())

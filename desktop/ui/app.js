@@ -293,6 +293,7 @@ async function refresh() {
 function refreshPage(options) {
   if (state.view === 'inspect') loadInspect(options);
   if (state.view === 'snapshots') loadSnapshots(options);
+  if (state.view === 'settings') loadAutoState();
 }
 
 /** Ask the running scan to stop; `take_snapshot` then resolves with null. */
@@ -372,6 +373,8 @@ function renderWelcome() {
   error.textContent = state.welcomeError || '';
 
   if (step === 'pick') ensureWelcomeOptions();
+  // The "every day" switch on the last card needs to know what the system has.
+  if (step === 'done' && !auto.state && !auto.error) loadAutoState();
   if (step === 'done' && state.firstReport) {
     const report = state.firstReport;
     $('welcome-done-facts').textContent =

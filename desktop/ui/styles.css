@@ -619,6 +619,7 @@ button:not(:disabled) { cursor: pointer; }
 }
 .st-root-text { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .st-path { font-size: 13px; overflow-wrap: anywhere; }
+.st-root-auto { min-height: 44px; display: flex; align-items: center; gap: 10px; font-size: 13px; cursor: pointer; }
 .st-add { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .panel-line { margin: 0; }
 /* Marks a card whose controls do not work yet. */

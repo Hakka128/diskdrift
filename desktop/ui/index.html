@@ -71,10 +71,11 @@
         </div>
         <p id="welcome-done-facts" class="num done-facts"></p>
         <p class="panel-text">有了两张快照才能比较。过一段时间再拍一张，就能看到这期间是哪些目录变大了。</p>
-        <label class="switch-row is-disabled">
-          <input type="checkbox" class="switch" disabled>
-          <span><span class="strong">每天自动拍一张</span><span class="soft">，这个功能还没做，做好后会放在设置里</span></span>
+        <label class="switch-row">
+          <input type="checkbox" id="welcome-auto" class="switch">
+          <span><span class="strong">每天自动拍一张</span><span class="soft">，以后可以在设置里改</span></span>
         </label>
+        <p id="welcome-auto-note" class="note" role="status" hidden></p>
         <button type="button" id="welcome-enter" class="btn btn-primary btn-large">进入概览</button>
       </section>
 
@@ -368,22 +369,25 @@
             <button type="button" id="st-cancel" class="btn btn-outline" hidden>取消</button>
             <span id="st-scan-status" class="quiet" role="status"></span>
           </div>
-          <p class="note">添加目录时先选一个目录，然后立刻拍下它的第一张快照。“停止追踪”要等自动快照做好才有意义，现在还不能用。</p>
+          <p class="note">关掉某个目录的“自动拍”后，自动快照会跳过它，已经拍好的快照不会删除。添加目录时会立刻拍下它的第一张快照。</p>
         </section>
 
         <section class="panel">
-          <h2 class="serif card-title">自动快照 <span class="pending-tag">还没做</span></h2>
-          <label class="switch-row is-disabled"><input type="checkbox" class="switch" disabled><span class="strong">自动拍快照</span></label>
+          <h2 class="serif card-title">自动快照</h2>
+          <label class="switch-row"><input type="checkbox" id="st-auto" class="switch"><span class="strong">自动拍快照</span></label>
           <div class="field">
-            <span class="soft">多久拍一次</span>
-            <div class="segmented segmented-start" role="group" aria-label="多久拍一次">
-              <button type="button" disabled>每天</button>
-              <button type="button" disabled>每周</button>
+            <span>多久拍一次</span>
+            <div id="st-frequency" class="segmented segmented-start" role="group" aria-label="多久拍一次">
+              <button type="button" data-frequency="daily">每天</button>
+              <button type="button" data-frequency="weekly">每周</button>
             </div>
           </div>
-          <label class="field"><span class="soft">几点拍</span>
-            <input type="time" class="input input-time num" value="09:00" disabled></label>
-          <p class="note">现在每张快照都要自己点“立即快照”。自动快照做好之后在这里设置。</p>
+          <label class="field"><span>几点拍</span>
+            <input type="time" id="st-time" class="input input-time num" value="09:00"></label>
+          <p id="st-auto-problem" class="panel-error" role="alert" hidden></p>
+          <p id="st-auto-status" class="note"></p>
+          <p class="note">由 Windows 的任务计划在后台拍，不需要开着 DiskDrift。到点时电脑没开机，会在下次开机后补拍一张。</p>
+          <p id="st-auto-dev" class="note" hidden></p>
         </section>
       </div>
 

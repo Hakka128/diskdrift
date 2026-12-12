@@ -21,6 +21,14 @@ anything that is not local.
   up old ones by the same three-tier retention policy as `diskdrift prune`
   (previewed, then confirmed); compact the database.
 - **Settings**: the tracked directories, adding one, and where the data lives.
+- **Automatic snapshots**: taken by Windows Task Scheduler, not by a process
+  that stays running. Switching them on in the settings registers one task
+  for the current user (no administrator rights) that starts
+  `diskdrift-desktop --scheduled-snapshot` daily or weekly, also catching up
+  after a start missed while the computer was off; switching them off deletes
+  the task. Each tracked directory can be left out. The settings page shows
+  the task as the system really has it, so a task deleted or disabled in Task
+  Scheduler shows as off.
 - **Snapshot now**: scans on a background thread, can be cancelled, and
   refreshes when done.
 - **First run**: with no snapshots yet, a three-step screen picks a folder
@@ -33,9 +41,14 @@ anything that is not local.
   the page's maximize button and answers the system's hit test as a maximize
   button (`src/snap_layout.rs`); it also relays hover and click to the page.
 
-Not built yet: automatic snapshots, starting with Windows, running in the
-tray, and an installer. The settings page shows those controls disabled. The
-interface is in Simplified Chinese.
+Not built yet: running in the tray, starting with Windows, and an installer.
+The settings page shows the tray controls disabled. The interface is in
+Simplified Chinese.
+
+The scheduled task points at the program file that registered it. A
+development build therefore registers a task under its own name
+("… (development build)") that breaks when the file moves; an installed
+build will point at the install location.
 
 ## Run it
 
@@ -66,11 +79,19 @@ The desktop crate is a workspace member but not a default one: plain
 - `src/overview.rs`, `src/drill.rs`, `src/snapshots.rs` — build each page's
   document from the library's API; `src/choice.rs` resolves which two
   snapshots a page compares.
+- `src/settings.rs` — the app's own settings, a `key=value` file
+  (`desktop.conf`) in the data directory. `src/scheduler.rs` — the scheduled
+  task, through `schtasks.exe`. `src/auto.rs` — the headless scheduled run and
+  the state the settings page shows. `src/lock.rs` — one writer at a time
+  across processes (a locked file in the data directory), so a manual
+  snapshot and the scheduled run never collide.
 - `src/main.rs` — the Tauri commands: reading (`overview`, `inspect`,
-  `snapshots`), writing (`take_snapshot`, `cancel_snapshot`,
-  `clean_up_snapshots`, `compact_database`; one writer at a time), and the
-  window's own needs (`pick_folder`, `open_folder`, `first_run_roots`,
-  `set_maximize_button_area`).
+  `snapshots`, `auto_state`), writing (`take_snapshot`, `cancel_snapshot`,
+  `clean_up_snapshots`, `compact_database`; one writer at a time), settings
+  (`set_auto_snapshot`, `set_root_auto`), and the window's own needs
+  (`pick_folder`, `open_folder`, `first_run_roots`,
+  `set_maximize_button_area`). With `--scheduled-snapshot` the program takes
+  the scheduled snapshots and exits without opening a window.
 - `src/snap_layout.rs` — the native hit area over the maximize button
   (Windows only; a no-op elsewhere). Its few Win32 declarations are written
   out by hand, so it adds no dependency.
