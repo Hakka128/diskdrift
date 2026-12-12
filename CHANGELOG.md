@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+No unreleased changes yet.
+
+## [0.3.0] — 2026-12-12
+
+Two new pages in the desktop app, 磁盘 and 空间占用, and the data behind
+them. The database schema moves to version 4: once this version has opened
+a database, 0.2.x can no longer open it.
+
 ### Added
 
 - Desktop app: a 空间占用 (space usage) page. A treemap shows what takes the
@@ -187,7 +195,8 @@ Initial public release.
 - Local-first: no network, no telemetry, no cloud, no accounts.
 - Excludes its own data directory from scans; never deletes user files.
 
-[Unreleased]: https://github.com/Hakka128/diskdrift/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/Hakka128/diskdrift/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Hakka128/diskdrift/releases/tag/v0.3.0
 [0.2.1]: https://github.com/Hakka128/diskdrift/releases/tag/v0.2.1
 [0.2.0]: https://github.com/Hakka128/diskdrift/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Hakka128/diskdrift/releases/tag/v0.1.0
