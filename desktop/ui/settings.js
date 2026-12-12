@@ -237,6 +237,15 @@ function initSettings() {
     }
   });
   $('st-to-snapshots').addEventListener('click', () => showView('snapshots'));
+  // The project's GitHub page, in the system browser. The address lives in
+  // the backend; the page only asks for it to be opened.
+  $('st-developer').addEventListener('click', async () => {
+    try {
+      await tauri.core.invoke('open_project_page');
+    } catch (err) {
+      showBanner('error', String(err));
+    }
+  });
 
   // Every change is applied at once; the page then shows what the system has.
   $('st-auto').addEventListener('change', () =>

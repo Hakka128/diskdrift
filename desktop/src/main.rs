@@ -281,18 +281,37 @@ fn open_folder(path: String) -> Result<(), String> {
     if !dir.is_absolute() || !dir.is_dir() {
         return Err(format!("这个目录现在不存在：{path}"));
     }
-    let program = if cfg!(windows) {
+    std::process::Command::new(system_opener())
+        .arg(&dir)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("打不开文件管理器：{e}"))
+}
+
+/// The program that hands a directory or a web address to the system.
+fn system_opener() -> &'static str {
+    if cfg!(windows) {
         "explorer"
     } else if cfg!(target_os = "macos") {
         "open"
     } else {
         "xdg-open"
-    };
-    std::process::Command::new(program)
-        .arg(&dir)
+    }
+}
+
+/// The project's page on GitHub, linked from the settings page.
+const PROJECT_PAGE: &str = "https://github.com/Hakka128/diskdrift";
+
+/// Open the project's GitHub page in the default browser. The address is
+/// fixed here, so the page cannot ask for any other one; the app itself
+/// still makes no network request.
+#[tauri::command]
+fn open_project_page() -> Result<(), String> {
+    std::process::Command::new(system_opener())
+        .arg(PROJECT_PAGE)
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("打不开文件管理器：{e}"))
+        .map_err(|e| format!("打不开浏览器：{e}"))
 }
 
 /// Record a snapshot of `path` on a background thread. `on_progress` receives
@@ -579,6 +598,7 @@ fn main() {
             overview,
             inspect,
             open_folder,
+            open_project_page,
             snapshots,
             clean_up_snapshots,
             compact_database,
