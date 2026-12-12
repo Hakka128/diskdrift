@@ -9,7 +9,7 @@ Please **do not** open a public issue for security problems.
 
 - If you have a GitHub account, report privately through
   **GitHub Security Advisories** on this repository
-  (`https://github.com/diskdrift/diskdrift/security/advisories`).
+  (`https://github.com/Hakka128/diskdrift/security/advisories`).
 - If Security Advisories are not available, open an issue titled
   `[SECURITY]` with a clear description and contact GitHub support to enable
   private reporting — do not disclose details publicly.

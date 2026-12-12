@@ -14,7 +14,7 @@ local-first project; keep changes focused and review-friendly.
 ## Getting started
 
 ```console
-git clone https://github.com/diskdrift/diskdrift
+git clone https://github.com/Hakka128/diskdrift
 cd diskdrift
 cargo build
 cargo test
