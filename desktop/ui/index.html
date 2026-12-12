@@ -208,12 +208,66 @@
   </div>
 </section>
 
-<!-- 目录下钻（占位） -->
+<!-- 目录下钻 -->
 <section id="view-inspect" class="view" aria-label="目录下钻" hidden>
-  <div class="notice">
+
+  <div id="in-notice" class="notice" hidden>
     <h1 class="serif page-title">目录下钻</h1>
-    <p class="lead">这一页还没做。之后可以在这里点进某个目录，一层一层看是哪个子目录在变。</p>
-    <p class="quiet">现在可以先用命令行：<span class="mono">diskdrift inspect &lt;目录&gt;</span></p>
+    <p id="in-notice-text" class="lead"></p>
+  </div>
+
+  <div id="in-content" class="stack" hidden>
+
+    <div class="toolbar">
+      <nav id="in-crumbs" class="crumbs mono" aria-label="当前位置"></nav>
+      <div class="toolbar-right">
+        <div class="menu-anchor">
+          <button type="button" id="in-pair-button" class="root-button" aria-haspopup="menu" aria-expanded="false" aria-controls="in-pair-menu">
+            <span id="in-pair-label" class="num"></span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div id="in-pair-menu" class="menu menu-right" role="menu" aria-label="对比哪两张快照" hidden></div>
+        </div>
+        <button type="button" id="in-open" class="btn btn-outline">在资源管理器中打开</button>
+      </div>
+    </div>
+
+    <section class="hero">
+      <div class="hero-text">
+        <div id="in-caption" class="quiet"></div>
+        <h1 id="in-title" class="serif hero-title"></h1>
+        <p id="in-summary" class="hero-summary"></p>
+      </div>
+      <div class="chart-block">
+        <div id="in-chart-caption" class="quiet"></div>
+        <div id="in-chart" class="size-chart" role="img"></div>
+        <div id="in-chart-foot" class="size-chart-foot num"></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2 class="serif card-title">是哪些子目录在变</h2>
+        <span class="quiet">点目录名继续往下看 · 没有变化的子目录不列出</span>
+      </div>
+      <div class="table-scroll">
+        <table class="t t-inspect">
+          <thead><tr>
+            <th scope="col" class="col-name">子目录</th>
+            <th scope="col" class="col-state">状态</th>
+            <th scope="col" class="col-num">之前</th>
+            <th scope="col" class="col-num">现在</th>
+            <th scope="col" class="col-num-wide">变化</th>
+          </tr></thead>
+          <tbody id="in-rows"></tbody>
+          <tfoot id="in-total"></tfoot>
+        </table>
+      </div>
+      <button type="button" id="in-more" class="more" hidden></button>
+    </section>
+
+    <p class="page-foot">DiskDrift 只记录到目录这一层，不记录单个文件。这里的大小是文件的表观大小。</p>
+
   </div>
 </section>
 
@@ -239,5 +293,7 @@
 </div>
 </div>
 <script src="app.js"></script>
+<script src="inspect.js"></script>
+<script src="main.js"></script>
 </body>
 </html>

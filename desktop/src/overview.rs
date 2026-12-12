@@ -10,11 +10,12 @@ use std::path::Path;
 
 use chrono::{DateTime, Utc};
 use diskdrift::config;
-use diskdrift::diff::{self, DiffSelection};
-use diskdrift::error::{DiskDriftError, Result};
+use diskdrift::diff;
+use diskdrift::error::Result;
 use diskdrift::json::{JsonDiffReportV1, JsonStatusReportV1};
-use diskdrift::since::DurationSecs;
 use diskdrift::snapshot::service::StatusReport;
+
+use crate::choice::{self, Choice};
 use diskdrift::storage::models::SnapshotRecord;
 use diskdrift::storage::Storage;
 use serde::Serialize;
@@ -54,9 +55,10 @@ pub struct RootOverview {
 /// What changed in the selected root over the requested window.
 #[derive(Debug, Clone, Serialize)]
 pub struct Comparison {
-    /// Same document as `diskdrift diff --since <window> --json`, for this
-    /// root. `diff.since.used_earliest` tells whether the recorded history is
-    /// shorter than the window.
+    /// Same document as `diskdrift diff --json` for this root. `diff.since`,
+    /// present when a time window chose the pair, tells whether the recorded
+    /// history is shorter than the window (`used_earliest`); it is absent for
+    /// a hand-picked pair.
     pub diff: JsonDiffReportV1,
     /// The change each snapshot brought compared with the one before it,
     /// oldest first, for the snapshots after `diff.before` up to `diff.after`.
@@ -90,11 +92,17 @@ pub struct SnapshotDetail {
 }
 
 /// Build the overview for `wanted_root` (or, when it is `None` or no longer
-/// tracked, the most recently snapshotted root) over `window`.
+/// tracked, the most recently snapshotted root) for the chosen comparison: a
+/// time window, or a hand-picked pair of snapshots.
 ///
 /// Read-only in spirit: like `diskdrift status`, it never creates a database
 /// that does not exist yet.
-pub fn build(data_dir: &Path, wanted_root: Option<&str>, window: DurationSecs) -> Result<Overview> {
+pub fn build(
+    data_dir: &Path,
+    wanted_root: Option<&str>,
+    choice: impl Into<Choice>,
+) -> Result<Overview> {
+    let choice = choice.into();
     let Some(storage) = Storage::open_if_exists(data_dir)? else {
         let status = StatusReport {
             initialized: false,
@@ -133,7 +141,7 @@ pub fn build(data_dir: &Path, wanted_root: Option<&str>, window: DurationSecs) -
             root: summary.root.clone(),
             snapshot_count: summary.snapshot_count,
             latest: summary.latest.clone(),
-            comparison: compare(&storage, &snapshots, &summary.root, window)?,
+            comparison: compare(&storage, &snapshots, &summary.root, choice)?,
         }),
         None => None,
     };
@@ -149,14 +157,11 @@ fn compare(
     storage: &Storage,
     snapshots: &[SnapshotRecord],
     root: &str,
-    window: DurationSecs,
+    choice: Choice,
 ) -> Result<Option<Comparison>> {
-    let selection = DiffSelection::Since { duration: window };
-    let pair = match diff::select_pair_for_root(storage, root, selection) {
-        Ok(pair) => pair,
-        // A single snapshot of this root: not an error, just nothing to compare.
-        Err(DiskDriftError::NoEarlierSnapshot { .. }) => return Ok(None),
-        Err(e) => return Err(e),
+    // A single snapshot of this root: not an error, just nothing to compare.
+    let Some(pair) = choice::select(storage, root, choice)? else {
+        return Ok(None);
     };
     let diff = diff::compute_pair(storage, &pair, root)?;
 
@@ -174,7 +179,7 @@ fn compare(
 }
 
 /// Group snapshots (ascending id) by root; most recently snapshotted first.
-fn summarize_roots(snapshots: &[SnapshotRecord]) -> Vec<RootSummary> {
+pub(crate) fn summarize_roots(snapshots: &[SnapshotRecord]) -> Vec<RootSummary> {
     let mut roots: Vec<RootSummary> = Vec::new();
     for snapshot in snapshots {
         match roots.iter_mut().find(|r| r.root == snapshot.root_path) {
@@ -233,7 +238,7 @@ fn detail(snapshot: &SnapshotRecord) -> SnapshotDetail {
 }
 
 /// Same convention as the library's JSON API: RFC3339 in UTC.
-fn rfc3339_utc(ms: i64) -> String {
+pub(crate) fn rfc3339_utc(ms: i64) -> String {
     match DateTime::<Utc>::from_timestamp_millis(ms) {
         Some(dt) => dt.to_rfc3339(),
         None => "1970-01-01T00:00:00Z".to_string(),
@@ -244,6 +249,7 @@ fn rfc3339_utc(ms: i64) -> String {
 mod tests {
     use super::*;
     use diskdrift::json::JsonStateV1;
+    use diskdrift::since::DurationSecs;
     use diskdrift::storage::models::{EntryToWrite, NewSnapshot};
     use tempfile::TempDir;
 

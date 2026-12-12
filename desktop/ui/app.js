@@ -21,8 +21,19 @@ const UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
 const state = {
   root: recall(STORE_ROOT),
   since: RANGES.some((r) => r.id === recall(STORE_SINCE)) ? recall(STORE_SINCE) : '7d',
+  view: 'overview', // which page is showing
+  // Two snapshots picked by hand on the snapshots page ({ from, to }); while
+  // set, every comparing page uses them instead of the `since` window.
+  pair: null,
   data: null, // last `overview` document
+  loadedFor: null, // the comparison `data` was loaded for
   error: null, // message when `overview` failed
+  // Drill-down page.
+  inspectPath: null, // directory shown there; null = the root
+  drill: null, // last `inspect` document
+  drillError: null,
+  drillExpanded: false,
+  drillSeq: 0,
   scan: null, // { path, visited, cancelling } while a snapshot is running
   expanded: { grew: false, shrank: false },
   // First run (no snapshots yet). `welcome` is null while the app proper shows.
@@ -154,15 +165,39 @@ function childName(path, root) {
  * of a large tree takes a moment, so a visible load dims the page meanwhile;
  * `quiet` loads (background refreshes) change nothing until they land.
  */
+/** What the comparing commands take: the root and which two snapshots. */
+function comparisonArgs() {
+  return {
+    root: state.root,
+    since: state.since,
+    pair: state.pair ? [state.pair.from, state.pair.to] : null,
+  };
+}
+
+/**
+ * A hand-picked pair stops applying when one of its snapshots is pruned or
+ * the root changes; the backend then answers for the time window instead,
+ * which shows as `since` info on the result. Forget the pair when that happens.
+ */
+function dropStalePair(since) {
+  if (!state.pair || !since) return;
+  state.pair = null;
+  showBanner('ok', '自选的两张快照已经不能用了，改回按时间范围对比。');
+}
+
 async function load({ quiet = false } = {}) {
   const seq = ++state.loadSeq;
+  const args = comparisonArgs();
   if (!quiet) $('ov-content').classList.add('is-busy');
   try {
-    const data = await tauri.core.invoke('overview', { root: state.root, since: state.since });
+    const data = await tauri.core.invoke('overview', args);
     if (seq !== state.loadSeq) return;
     state.data = data;
+    state.loadedFor = JSON.stringify(args);
     state.error = null;
     if (data.current) {
+      if (data.current.comparison) dropStalePair(data.current.comparison.diff.since);
+      if (state.root !== data.current.root) state.inspectPath = null;
       state.root = data.current.root;
       remember(STORE_ROOT, state.root);
       // Snapshots appeared while the first-run screen was waiting (the CLI).
@@ -220,6 +255,10 @@ async function startSnapshot(path) {
       if (firstRun) state.welcome = 'pick';
       else showBanner('ok', '已取消，这次快照没有保存。');
     } else {
+      if (state.root !== report.root) {
+        state.pair = null;
+        state.inspectPath = null;
+      }
       state.root = report.root;
       remember(STORE_ROOT, report.root);
       state.expanded = { grew: false, shrank: false };
@@ -240,8 +279,19 @@ async function startSnapshot(path) {
   } finally {
     state.scan = null;
     render();
-    await load({ quiet: true });
+    await refresh();
   }
+}
+
+/** Reload what is on screen after the data changed (a snapshot, a clean-up). */
+async function refresh() {
+  await load({ quiet: true });
+  refreshPage({ quiet: true });
+}
+
+/** Load the data of the page that is showing, beyond the overview's. */
+function refreshPage(options) {
+  if (state.view === 'inspect') loadInspect(options);
 }
 
 /** Ask the running scan to stop; `take_snapshot` then resolves with null. */
@@ -435,8 +485,45 @@ function renderScan() {
 }
 
 function renderRange() {
+  const chosen = state.pair ? 'custom' : state.since;
   for (const button of $('range').children) {
-    button.setAttribute('aria-pressed', String(button.dataset.since === state.since));
+    button.setAttribute('aria-pressed', String(button.dataset.since === chosen));
+  }
+}
+
+/** Switch every comparing page to a time window (dropping a hand-picked pair). */
+function chooseRange(since) {
+  if (!state.pair && state.since === since) return;
+  state.pair = null;
+  state.since = since;
+  remember(STORE_SINCE, since);
+  state.expanded = { grew: false, shrank: false };
+  state.drillExpanded = false;
+  renderRange();
+  if (state.view === 'overview') load();
+  else refreshPage();
+}
+
+/**
+ * A directory's name. It opens the drill-down page, unless the directory is
+ * gone (`removed`), in which case it is plain text.
+ */
+function dirName(path, root, { removed = false, className = 'dir-name' } = {}) {
+  const text = childName(path, root);
+  if (removed) return el('span', { class: className, title: path, text });
+  const link = el('button', { type: 'button', class: `${className} link`, title: path, text });
+  link.addEventListener('click', () => openInspect(path));
+  return link;
+}
+
+/** "多了 X" / "少了 X" / "没有变化" as a page title. */
+function renderDeltaTitle(title, delta) {
+  if (delta > 0) {
+    title.replaceChildren('多了 ', el('span', { class: 'grow', text: formatSize(delta) }));
+  } else if (delta < 0) {
+    title.replaceChildren('少了 ', el('span', { class: 'shrink', text: formatSize(-delta) }));
+  } else {
+    title.replaceChildren('没有变化');
   }
 }
 
@@ -474,20 +561,22 @@ function renderSingle(current, now) {
   );
 }
 
-/** What the compared pair actually covers, said honestly. */
-function describeWindow(diff, now) {
+/**
+ * What the compared pair actually covers, said honestly. `since` is the
+ * window info of the result; it is absent for a hand-picked pair.
+ */
+function describeWindow(beforeIso, afterIso, since, now) {
+  if (!since) return '自选的两张快照';
   const words = RANGES.find((r) => r.id === state.since).words;
-  const before = new Date(diff.before.created_at);
-  const after = new Date(diff.after.created_at);
-  const span = after - before;
-  const since = diff.since;
+  const after = new Date(afterIso);
+  const span = after - new Date(beforeIso);
 
-  if (since && since.used_earliest) {
+  if (since.used_earliest) {
     return `记录还不到 ${words}，从最早的一张算起`;
   }
   // The window ends at the latest snapshot, which may itself be old.
   const lead = now - after < 86_400_000 ? '过去' : '上次快照之前的';
-  if (since && span > since.requested_seconds * 1000 * 1.25) {
+  if (span > since.requested_seconds * 1000 * 1.25) {
     return `${lead} ${formatSpan(span)}（${words}前没有快照，取了更早的一张）`;
   }
   return `${lead} ${words}`;
@@ -497,17 +586,11 @@ function renderHero(current, diff, now) {
   const pair =
     `快照 #${diff.before.snapshot_id}（${formatWhen(diff.before.created_at, now)}）` +
     `→ #${diff.after.snapshot_id}（${formatWhen(diff.after.created_at, now)}）`;
-  $('hero-caption').textContent = `${describeWindow(diff, now)} · ${pair}`;
+  const covered = describeWindow(diff.before.created_at, diff.after.created_at, diff.since, now);
+  $('hero-caption').textContent = `${covered} · ${pair}`;
 
   const delta = diff.delta_bytes;
-  const title = $('hero-title');
-  if (delta > 0) {
-    title.replaceChildren('多了 ', el('span', { class: 'grow', text: formatSize(delta) }));
-  } else if (delta < 0) {
-    title.replaceChildren('少了 ', el('span', { class: 'shrink', text: formatSize(-delta) }));
-  } else {
-    title.replaceChildren('没有变化');
-  }
+  renderDeltaTitle($('hero-title'), delta);
 
   const before = formatSize(diff.total_before_bytes);
   const after = formatSize(diff.total_after_bytes);
@@ -520,7 +603,7 @@ function renderHero(current, diff, now) {
     if (top) {
       parts.push(
         '，其中 ',
-        el('strong', { text: childName(top.path, current.root) }),
+        dirName(top.path, current.root, { className: 'summary-name' }),
         ` 多了 ${formatSize(top.delta_bytes)}`,
       );
     }
@@ -530,7 +613,10 @@ function renderHero(current, diff, now) {
     if (top) {
       parts.push(
         '，其中 ',
-        el('strong', { text: childName(top.path, current.root) }),
+        dirName(top.path, current.root, {
+          removed: top.state === 'removed',
+          className: 'summary-name',
+        }),
         ` 少了 ${formatSize(-top.delta_bytes)}`,
       );
     }
@@ -644,7 +730,7 @@ function renderTable(kind, entries, root) {
       if (entry.state === 'added') pill = el('span', { class: 'pill pill-added', text: '新增' });
       if (entry.state === 'removed') pill = el('span', { class: 'pill pill-removed', text: '已删除' });
 
-      const name = el('span', { class: 'dir-name', title: entry.path, text: childName(entry.path, root) });
+      const name = dirName(entry.path, root, { removed: entry.state === 'removed' });
       return el(
         'tr',
         null,
@@ -703,6 +789,9 @@ function selectRoot(root) {
   if (root === state.root) return;
   state.root = root;
   remember(STORE_ROOT, root);
+  // A hand-picked pair and the drilled-into directory belong to one root.
+  state.pair = null;
+  state.inspectPath = null;
   state.expanded = { grew: false, shrank: false };
   load();
 }
@@ -761,11 +850,12 @@ function closeRootMenu() {
 }
 
 function onRootMenuKey(event) {
-  const menu = $('root-menu');
-  if (menu.hidden) return;
+  const menu = document.querySelector('.menu:not([hidden])');
+  if (!menu) return;
   if (event.key === 'Escape') {
-    closeRootMenu();
-    $('root-button').focus();
+    const button = menu.parentElement.querySelector('[aria-haspopup]');
+    closeMenus();
+    if (button) button.focus();
     return;
   }
   if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
@@ -779,6 +869,8 @@ function onRootMenuKey(event) {
 // ── wiring ───────────────────────────────────────────────────────────
 
 function showView(view) {
+  state.view = view;
+  closeMenus();
   for (const item of document.querySelectorAll('.nav-item')) {
     if (item.dataset.view === view) item.setAttribute('aria-current', 'page');
     else item.removeAttribute('aria-current');
@@ -786,6 +878,34 @@ function showView(view) {
   for (const section of document.querySelectorAll('.view')) {
     section.hidden = section.id !== `view-${view}`;
   }
+  if (view === 'overview') {
+    // The comparison may have been changed from another page.
+    if (state.loadedFor !== JSON.stringify(comparisonArgs())) load();
+    else renderRange();
+  } else {
+    refreshPage();
+  }
+}
+
+/** Close every open pop-up menu. */
+function closeMenus() {
+  for (const menu of document.querySelectorAll('.menu:not([hidden])')) {
+    menu.hidden = true;
+    const button = menu.parentElement.querySelector('[aria-haspopup]');
+    if (button) button.setAttribute('aria-expanded', 'false');
+  }
+}
+
+/** Open `menu` under `button` with the given item elements. */
+function openMenu(button, menu, items) {
+  closeMenus();
+  menu.replaceChildren(...items);
+  menu.hidden = false;
+  button.setAttribute('aria-expanded', 'true');
+  const first =
+    items.find((item) => item.getAttribute('aria-checked') === 'true') ||
+    items.find((item) => item.tagName === 'BUTTON');
+  if (first) first.focus();
 }
 
 /**
@@ -862,20 +982,22 @@ function init() {
   }
 
   initWindowControls();
+  initInspect();
 
+  const custom = el('button', {
+    type: 'button',
+    class: 'segmented-extra',
+    'data-since': 'custom',
+    text: '自选两个快照',
+  });
+  custom.addEventListener('click', () => showView('snapshots'));
   $('range').replaceChildren(
     ...RANGES.map((range) => {
       const button = el('button', { type: 'button', 'data-since': range.id, text: range.words });
-      button.addEventListener('click', () => {
-        if (state.since === range.id) return;
-        state.since = range.id;
-        remember(STORE_SINCE, range.id);
-        state.expanded = { grew: false, shrank: false };
-        renderRange();
-        load();
-      });
+      button.addEventListener('click', () => chooseRange(range.id));
       return button;
     }),
+    custom,
   );
 
   $('ov-retry').addEventListener('click', () => load());
@@ -909,15 +1031,14 @@ function init() {
   });
   document.addEventListener('keydown', onRootMenuKey);
   document.addEventListener('click', (event) => {
-    if (!event.target.closest('.root-picker')) closeRootMenu();
+    if (!event.target.closest('.root-picker, .menu-anchor')) closeMenus();
   });
 
   // The CLI may have added snapshots while the window was in the background.
   window.addEventListener('focus', () => {
-    if (!state.scan) load({ quiet: true });
+    if (!state.scan) refresh();
   });
 
   load();
 }
 
-init();

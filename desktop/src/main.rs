@@ -7,6 +7,8 @@
 // No console window behind the app in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod choice;
+mod drill;
 mod messages;
 mod overview;
 mod snap_layout;
@@ -37,16 +39,68 @@ struct AppState {
     cancel: Arc<AtomicBool>,
 }
 
-/// Everything the Overview page shows. `since` uses the CLI's `--since`
-/// syntax (`24h`, `7d`, `30d`).
+/// The comparison a page asks for: `since` uses the CLI's `--since` syntax
+/// (`24h`, `7d`, `30d`); `pair` is two snapshot ids picked by hand, which win
+/// over the window while both still exist for the root.
+fn choice_of(since: &str, pair: Option<(i64, i64)>) -> LibResult<choice::Choice> {
+    Ok(choice::Choice {
+        window: since::parse(since)?,
+        pair,
+    })
+}
+
+/// Everything the Overview page shows.
 #[tauri::command(async)]
-fn overview(root: Option<String>, since: String) -> Result<overview::Overview, String> {
+fn overview(
+    root: Option<String>,
+    since: String,
+    pair: Option<(i64, i64)>,
+) -> Result<overview::Overview, String> {
     let build = || -> LibResult<overview::Overview> {
-        let window = since::parse(&since)?;
+        let choice = choice_of(&since, pair)?;
         let data_dir = config::data_dir(None)?;
-        overview::build(&data_dir, root.as_deref(), window)
+        overview::build(&data_dir, root.as_deref(), choice)
     };
     build().map_err(|e| messages::describe(&e))
+}
+
+/// Everything the drill-down page shows for `path` (the root when `None`).
+/// `None` when there are no snapshots at all.
+#[tauri::command(async)]
+fn inspect(
+    root: Option<String>,
+    path: Option<String>,
+    since: String,
+    pair: Option<(i64, i64)>,
+) -> Result<Option<drill::Drill>, String> {
+    let build = || -> LibResult<Option<drill::Drill>> {
+        let choice = choice_of(&since, pair)?;
+        let data_dir = config::data_dir(None)?;
+        drill::build(&data_dir, root.as_deref(), path.as_deref(), choice)
+    };
+    build().map_err(|e| messages::describe(&e))
+}
+
+/// Show a directory in the system file manager. Only existing directories
+/// are opened; the path is passed as one argument, never through a shell.
+#[tauri::command]
+fn open_folder(path: String) -> Result<(), String> {
+    let dir = PathBuf::from(&path);
+    if !dir.is_absolute() || !dir.is_dir() {
+        return Err(format!("这个目录现在不存在：{path}"));
+    }
+    let program = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(program)
+        .arg(&dir)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("打不开文件管理器：{e}"))
 }
 
 /// Record a snapshot of `path` on a background thread. `on_progress` receives
@@ -171,6 +225,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             overview,
+            inspect,
+            open_folder,
             take_snapshot,
             cancel_snapshot,
             pick_folder,
