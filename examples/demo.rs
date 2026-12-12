@@ -56,6 +56,17 @@ fn main() {
         human::duration(a.elapsed)
     );
 
+    // The two snapshots are taken seconds apart. Move the first one three
+    // days back so the timestamps read like the session they illustrate.
+    diskdrift::storage::Storage::open(&data_dir)
+        .unwrap()
+        .connection()
+        .execute(
+            "UPDATE snapshots SET created_at = created_at - 3 * 86400000 WHERE id = ?1",
+            [a.snapshot_id],
+        )
+        .unwrap();
+
     // ── mutate (deterministic stage B) ──
     write_bytes(&root.join("docker/containers/big.bin"), 3_000);
     write_bytes(&root.join("downloads/archive.bin"), 1_500);
