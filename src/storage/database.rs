@@ -316,19 +316,31 @@ impl Storage {
             .optional()?
             .into_iter()
             .collect();
-        #[cfg(windows)]
-        {
-            let mut stmt = self
-                .conn
-                .prepare("SELECT id FROM paths WHERE path = ?1 COLLATE NOCASE ORDER BY id")?;
-            for id in stmt.query_map([path], |r| r.get::<_, i64>(0))? {
-                let id = id?;
-                if !ids.contains(&id) {
-                    ids.push(id);
-                }
+        for id in self.other_case_path_ids(path)? {
+            if !ids.contains(&id) {
+                ids.push(id);
             }
         }
         Ok(ids)
+    }
+
+    /// Windows folders are case-insensitive: ids of every stored spelling of
+    /// `path` that differs only in ASCII case (the exact one included).
+    #[cfg(windows)]
+    fn other_case_path_ids(&self, path: &str) -> Result<Vec<i64>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM paths WHERE path = ?1 COLLATE NOCASE ORDER BY id")?;
+        let ids = stmt
+            .query_map([path], |r| r.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<Vec<i64>>>()?;
+        Ok(ids)
+    }
+
+    /// Elsewhere names are case-sensitive: no other spellings.
+    #[cfg(not(windows))]
+    fn other_case_path_ids(&self, _path: &str) -> Result<Vec<i64>> {
+        Ok(Vec::new())
     }
 
     /// One directory entry by path (PK lookup). `None` when the directory was
