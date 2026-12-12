@@ -166,8 +166,14 @@ snapshots automatically through Windows Task Scheduler and can sit in the
 tray; both are off until you switch them on. Its interface is in Simplified
 Chinese for now.
 
-It is not in the v0.1.0 release and will ship with the next one. Until then,
-build it from source:
+To install it, download `DiskDrift_<version>_x64-setup.exe` from the
+[Releases](https://github.com/Hakka128/diskdrift/releases) page (v0.2.0 or
+later). It installs for the current user and needs no administrator rights.
+The installer is not code-signed, so Windows SmartScreen warns about it:
+choose "More info", then "Run anyway". The `.sha256` file next to it holds its
+SHA-256.
+
+Or run it from source:
 
 ```console
 cargo run -p diskdrift-desktop
@@ -212,7 +218,8 @@ From a release binary (recommended): download the Windows archive
 (`diskdrift-v<version>-x86_64-pc-windows-msvc.zip`) from the
 [Releases](https://github.com/Hakka128/diskdrift/releases) page. The `.sha256`
 file next to it holds the archive's SHA-256; compare it with the output of
-`Get-FileHash` on the zip.
+`Get-FileHash` on the zip. The desktop app has its own installer on the same
+page; see [Desktop app](#desktop-app).
 
 From source:
 
@@ -243,12 +250,12 @@ runs as a portability/compatibility check.
 
 ## Roadmap
 
-- **v0.1.0 (this release)**: snapshot · status · diff · inspect · history ·
-  top · prune · compact · JSON API v1 · benchmark framework.
+- **v0.1.0**: snapshot · status · diff · inspect · history · top · prune ·
+  compact · JSON API v1 · benchmark framework.
+- **v0.2.0 (this release)**: the Windows desktop app and its installer.
 - Next: opt-in file-level attribution for small directories; more `--since`
   units; scheduled retention (explicit, user-approved); Windows
   mount-boundary support.
-- Next release: the Windows desktop app in `desktop/`.
 
 ## Contributing
 

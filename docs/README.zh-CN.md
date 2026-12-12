@@ -2,7 +2,7 @@
 
 普通磁盘分析工具告诉你现在什么最大；DiskDrift 记录目录大小随时间的变化，告诉你什么变大了。
 
-> v0.1.0 · Windows x86_64
+> v0.2.0 · Windows x86_64
 > [English README](../README.md)
 
 ## 快速开始
@@ -24,7 +24,7 @@
 从 [DiskDrift Releases](https://github.com/Hakka128/diskdrift/releases) 下载 Windows 压缩包：
 
 ```
-diskdrift-v0.1.0-x86_64-pc-windows-msvc.zip
+diskdrift-v0.2.0-x86_64-pc-windows-msvc.zip
 ```
 
 解压到任意目录，在该目录打开 PowerShell（`Shift` + 右键 → "在终端中打开"）：
@@ -141,7 +141,10 @@ diff 只到顶层；想看某个目录内部时用这个，它列出该目录直
 
 - 自动快照由 Windows 的任务计划负责，托盘只是一个入口。两者默认都是关的，打开开关后才生效。
 - 应用本身不联网。“关于”里的链接会在你的浏览器里打开项目主页。
-- v0.1.0 里还没有它，会随下一个版本发布。在那之前需要自己从源码构建：
+- 从 v0.2.0 起，[发布页](https://github.com/Hakka128/diskdrift/releases)里有安装包 `DiskDrift_0.2.0_x64-setup.exe`。它只给当前用户安装，不需要管理员权限。
+- 安装包没有代码签名，Windows 会弹出安全提示：点“更多信息”，再点“仍要运行”。旁边的 `.sha256` 文件是它的 SHA-256。
+
+也可以直接从源码运行：
 
 ```powershell
 cargo run -p diskdrift-desktop
