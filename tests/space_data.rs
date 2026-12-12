@@ -193,6 +193,7 @@ fn deleting_a_snapshot_takes_its_files_and_keeps_shared_paths() {
             size: 20,
             modified_at_ms: Some(5),
         }],
+        scan_method: None,
     };
     let old = storage
         .save_snapshot_with(&snapshot(1_000), &extras(60))

@@ -95,6 +95,11 @@ const MIGRATIONS: &[&str] = &[
         FOREIGN KEY (snapshot_id) REFERENCES snapshots(id) ON DELETE CASCADE\
     ) WITHOUT ROWID;\
     ",
+    // v5 — how each snapshot read its tree: 'walk' (directory by directory)
+    // or 'index' (the NTFS volume index). NULL for older snapshots, which
+    // were all walks. The index also counts folders a walk cannot open, so
+    // changes are only computed between snapshots read the same way.
+    "ALTER TABLE snapshots ADD COLUMN scan_method TEXT;",
 ];
 
 /// Latest schema version this binary understands.

@@ -17,6 +17,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Each snapshot records how it was read (schema version 5: once this version
+  has opened a database, 0.3.x can no longer open it). The volume index also
+  counts folders a walk cannot open, so changes are only computed between
+  snapshots read the same way, and size histories show the snapshots read
+  like the latest one: the first snapshot after a switch starts the
+  comparison over instead of showing those folders as growth. `snapshot`
+  says which way it read the tree, and its JSON report gains `scan_method`.
 - Snapshots record more of the largest files: besides the 200 largest of
   the whole tree, the 10 largest below every directory of at least 100 MiB,
   so a directory deep in the tree has its own list. On a 480 GB system

@@ -97,8 +97,9 @@ impl Storage {
         self.save_snapshot_with(input, &SnapshotExtras::default())
     }
 
-    /// [`Storage::save_snapshot`] plus what schema v4 records: the volume's
-    /// size and free space, and the snapshot's largest files. One transaction.
+    /// [`Storage::save_snapshot`] plus what schemas v4 and v5 record: the
+    /// volume's size and free space, the snapshot's largest files, and how
+    /// the tree was read. One transaction.
     pub fn save_snapshot_with(
         &mut self,
         input: &NewSnapshot,
@@ -112,8 +113,9 @@ impl Storage {
         tx.execute(
             "INSERT INTO snapshots \
                 (created_at, root_path, total_size, file_count, dir_count, \
-                 scan_duration_ms, skipped_count, size_kind, volume_total, volume_free) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'apparent', ?8, ?9)",
+                 scan_duration_ms, skipped_count, size_kind, volume_total, volume_free, \
+                 scan_method) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'apparent', ?8, ?9, ?10)",
             rusqlite::params![
                 input.created_at_ms,
                 input.root_path,
@@ -124,6 +126,7 @@ impl Storage {
                 u64_to_i64(input.skipped_count),
                 extras.volume.map(|v| u64_to_i64(v.total)),
                 extras.volume.map(|v| u64_to_i64(v.free)),
+                extras.scan_method,
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -362,10 +365,10 @@ impl Storage {
         Ok(out)
     }
 
-    /// Time series of one path across a root's snapshots.
+    /// Time series of one path across a root's snapshots read the same way
+    /// as its newest one (see migration v5).
     ///
-    /// A single query (no N+1 loop): every snapshot of the root yields a
-    /// point, with `size = 0` when it does not contain the path. On Windows a
+    /// A single query (no N+1 loop): every such snapshot yields a point, with `size = 0` when it does not contain the path. On Windows a
     /// directory renamed only in letter case keeps one continuous series: each
     /// snapshot uses the exact spelling when it has it, else another spelling
     /// of the same name (ASCII case, as `COLLATE NOCASE` compares). Returns
@@ -414,10 +417,16 @@ impl Storage {
                 )
             }
         };
+        // Only snapshots read the same way as the newest one in range: the
+        // two scan methods see different folders (see migration v5).
         let mut stmt = self.conn.prepare(&format!(
             "SELECT s.id, s.created_at, {size}
              FROM snapshots s
              WHERE s.root_path = ?1 AND s.id BETWEEN ?2 AND ?3
+               AND COALESCE(s.scan_method, 'walk') = (
+                 SELECT COALESCE(t.scan_method, 'walk') FROM snapshots t
+                 WHERE t.root_path = ?1 AND t.id BETWEEN ?2 AND ?3
+                 ORDER BY t.id DESC LIMIT 1)
              ORDER BY s.id DESC LIMIT ?4"
         ))?;
         let rows = stmt.query_map(rusqlite::params![root, first_id, last_id, limit], |r| {

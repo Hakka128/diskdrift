@@ -293,10 +293,16 @@ pub fn select_pair(storage: &Storage, selection: DiffSelection) -> Result<Select
 /// recently snapshotted one. `root` must be the stored `root_path` spelling
 /// (as listed by [`Storage::list_snapshots`]).
 ///
+/// `Default` and `Since` only pair snapshots read the same way (walk or
+/// volume index) as the latest one: the index also counts folders a walk
+/// cannot open, so a pair across methods would show their size as growth.
+/// When no earlier snapshot was read that way, they return
+/// [`DiskDriftError::ScanMethodChanged`].
+///
 /// - `Default`: the two latest snapshots of `root`.
 /// - `Since { duration }`: `root`'s latest snapshot as `after`, with the same
 ///   at-or-before / earliest-fallback rule as [`select_pair`].
-/// - `Explicit`: both ids must exist and belong to `root`.
+/// - `Explicit`: both ids must exist and belong to `root` (any methods).
 pub fn select_pair_for_root(
     storage: &Storage,
     root: &str,
@@ -315,37 +321,42 @@ pub fn select_pair_for_root(
             })
         }
         DiffSelection::Default => {
-            let snaps = storage.get_latest_snapshots_for_root(root, 2)?;
-            if snaps.len() < 2 {
+            // Newest first.
+            let all = storage.get_latest_snapshots_for_root(root, i64::MAX)?;
+            let same = same_method(&all);
+            if same.len() < 2 {
+                if all.len() >= 2 {
+                    return Err(DiskDriftError::ScanMethodChanged {
+                        root: root.to_string(),
+                    });
+                }
                 return Err(DiskDriftError::NotEnoughSnapshots {
                     root: root.to_string(),
-                    count: snaps.len() as u64,
+                    count: all.len() as u64,
                 });
             }
-            // get_latest_snapshots_for_root returns newest first.
             Ok(SelectedPair {
-                before: snaps[1].clone(),
-                after: snaps[0].clone(),
+                before: same[1].clone(),
+                after: same[0].clone(),
                 since: None,
             })
         }
         DiffSelection::Since { duration } => {
-            let latest = storage
-                .get_latest_snapshots_for_root(root, 1)?
-                .into_iter()
-                .next()
-                .ok_or(DiskDriftError::NoSnapshots)?;
+            let all = storage.get_latest_snapshots_for_root(root, i64::MAX)?;
+            let same = same_method(&all);
+            let latest = (*same.first().ok_or(DiskDriftError::NoSnapshots)?).clone();
             let root = root.to_string();
             let requested_target_ms = latest.created_at_ms.saturating_sub(duration.as_ms());
 
-            // Strictly at-or-before the target; ties break toward the smallest
-            // id (deterministic), so `after` is never chosen.
-            let chosen = match storage.get_snapshot_at_or_before(&root, requested_target_ms)? {
-                Some(s) => s,
-                None => storage
-                    .earliest_snapshot_for_root(&root)?
-                    .ok_or(DiskDriftError::NoSnapshots)?,
-            };
+            // Strictly at-or-before the target, the closest to it; ties break
+            // toward the smallest id (deterministic). Else the earliest.
+            let chosen = same
+                .iter()
+                .filter(|s| s.created_at_ms <= requested_target_ms)
+                .max_by(|a, b| a.created_at_ms.cmp(&b.created_at_ms).then(b.id.cmp(&a.id)))
+                .or_else(|| same.iter().min_by_key(|s| s.id))
+                .map(|s| (*s).clone())
+                .ok_or(DiskDriftError::NoSnapshots)?;
             let used_earliest = chosen.created_at_ms > requested_target_ms;
 
             let since = SinceInfo {
@@ -357,6 +368,9 @@ pub fn select_pair_for_root(
             // `after` must be strictly newer than `before` for a meaningful
             // window; if the same snapshot is both (single snapshot), error.
             if chosen.id >= latest.id {
+                if all.len() > same.len() {
+                    return Err(DiskDriftError::ScanMethodChanged { root });
+                }
                 return Err(DiskDriftError::NoEarlierSnapshot {
                     root,
                     requested: since.requested_human(),
@@ -369,6 +383,17 @@ pub fn select_pair_for_root(
             })
         }
     }
+}
+
+/// Of `snapshots` (newest first), those read the same way as the newest.
+fn same_method(snapshots: &[SnapshotRecord]) -> Vec<&SnapshotRecord> {
+    let Some(newest) = snapshots.first() else {
+        return Vec::new();
+    };
+    snapshots
+        .iter()
+        .filter(|s| s.scan_method == newest.scan_method)
+        .collect()
 }
 
 /// Load an explicit `(from, to)` pair, rejecting ids from different roots.

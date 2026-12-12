@@ -33,8 +33,9 @@ impl From<DurationSecs> for Choice {
     }
 }
 
-/// Resolve `choice` for `root`. `None` means the root has a single snapshot:
-/// there is nothing to compare yet.
+/// Resolve `choice` for `root`. `None` means there is nothing to compare
+/// yet: the root has a single snapshot, or a single one read the way its
+/// latest was (walk or volume index).
 pub fn select(storage: &Storage, root: &str, choice: Choice) -> Result<Option<SelectedPair>> {
     if let Some((a, b)) = choice.pair {
         if a != b {
@@ -56,7 +57,10 @@ pub fn select(storage: &Storage, root: &str, choice: Choice) -> Result<Option<Se
     };
     match diff::select_pair_for_root(storage, root, since) {
         Ok(pair) => Ok(Some(pair)),
-        Err(DiskDriftError::NoEarlierSnapshot { .. }) => Ok(None),
+        // Nothing earlier, or nothing earlier read the same way.
+        Err(
+            DiskDriftError::NoEarlierSnapshot { .. } | DiskDriftError::ScanMethodChanged { .. },
+        ) => Ok(None),
         Err(e) => Err(e),
     }
 }

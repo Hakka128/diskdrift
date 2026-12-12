@@ -214,7 +214,7 @@ fn fresh_database_reaches_latest_version() {
     let td = TempDir::new().unwrap();
     let data_dir = td.path().join("data");
     let storage = Storage::init(&data_dir).unwrap();
-    assert_eq!(latest_version(), 4);
+    assert_eq!(latest_version(), 5);
     assert_eq!(
         schema_version(storage.connection()).unwrap(),
         latest_version()
@@ -234,6 +234,11 @@ fn upgraded_snapshots_have_no_volume_or_files_and_new_ones_do() {
     let mut storage = Storage::open(&data_dir).unwrap();
     assert!(storage.volume_series("R", 10).unwrap().is_empty());
     assert!(storage.largest_files(1, "R", 10).unwrap().is_empty());
+    assert_eq!(
+        storage.get_snapshot(1).unwrap().unwrap().scan_method,
+        "walk",
+        "snapshots from before v5 were all walks"
+    );
 
     let id = storage
         .save_snapshot_with(
@@ -263,9 +268,14 @@ fn upgraded_snapshots_have_no_volume_or_files_and_new_ones_do() {
                     size: 10,
                     modified_at_ms: None,
                 }],
+                scan_method: Some("index".into()),
             },
         )
         .unwrap();
+    assert_eq!(
+        storage.get_snapshot(id).unwrap().unwrap().scan_method,
+        "index"
+    );
     let series = storage.volume_series("R", 10).unwrap();
     assert_eq!(
         series.len(),

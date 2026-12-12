@@ -217,6 +217,7 @@ mod tests {
                             modified_at_ms: Some(at),
                         })
                         .collect(),
+                    scan_method: None,
                 },
             )
             .unwrap()

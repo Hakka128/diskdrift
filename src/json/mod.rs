@@ -319,6 +319,8 @@ pub struct JsonSnapshotReportV1 {
     pub file_count: u64,
     pub dir_count: u64,
     pub scan_duration_ms: u64,
+    /// "walk" or "index" (added in 0.4.0).
+    pub scan_method: String,
     pub skipped_count: u64,
     pub warnings: Vec<JsonWarningV1>,
 }
@@ -336,6 +338,7 @@ impl JsonSnapshotReportV1 {
             file_count: o.file_count,
             dir_count: o.dir_count,
             scan_duration_ms: o.elapsed.as_millis() as u64,
+            scan_method: o.method.as_str().to_string(),
             skipped_count: o.skipped_count,
             warnings: o
                 .warnings
