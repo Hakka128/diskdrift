@@ -24,6 +24,11 @@ anything that is not local.
 - **Overview**: pick a tracked root and a range (24 hours / 7 days / 30 days,
   or two snapshots picked by hand) and see the total change, the change each
   snapshot brought, and the directories that grew and shrank.
+- **Space usage**: what takes the room in a tracked directory at its latest
+  snapshot, as a squarified treemap of its direct children (the smallest
+  grouped as one tile) tinted by their change over 7 or 30 days, and the
+  largest files the snapshot recorded, each with a button that opens its
+  folder (`src/space.rs`, `ui/space.js`).
 - **Drill-down**: click a directory to see which of its subdirectories
   changed, level by level, with its size at each snapshot; open it in the
   file manager.

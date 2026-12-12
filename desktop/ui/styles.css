@@ -18,6 +18,12 @@
   --shrink: #33638F;
   --added-bg: #F6DFD3;
   --added-ink: #7F351C;
+  --tile-grow-3: #EFC1A9;    /* treemap tiles: grew a lot … */
+  --tile-grow-2: #F5D9CA;
+  --tile-grow-1: #FAEBE2;    /* … grew a little */
+  --tile-shrink-2: #D5E1ED;
+  --tile-shrink-1: #E4EBF2;
+  --tile-flat: #EDEAE1;      /* unchanged, or not coloured */
   --removed-bg: #DDE8F3;
   --removed-ink: #264D73;
   --ink-hover: #32302D;       /* dark button, hovered */
@@ -811,3 +817,69 @@ button:not(:disabled) { cursor: pointer; }
 }
 .link-button:hover { color: var(--grow-text); }
 .link-button.mono { font-family: var(--font-mono); font-weight: 600; overflow-wrap: anywhere; }
+
+/* ── 空间占用 ── */
+.space-head { display: flex; flex-direction: column; gap: 6px; }
+.treemap { position: relative; height: 400px; min-width: 0; }
+.tile {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  overflow: hidden;
+  border: 2px solid var(--ground);
+  border-radius: 8px;
+  background-clip: padding-box;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+}
+.tile-small { padding: 4px 8px; }
+button.tile { cursor: pointer; }
+button.tile:hover { box-shadow: inset 0 0 0 2px var(--ink); }
+button.tile:focus-visible { outline: 2px solid var(--ink); outline-offset: -4px; }
+.tile-name, .tile-line { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile-name { font-weight: 600; }
+.tile-big { font-size: 17px; }
+.tile-size { font-family: var(--font-serif); font-variant-numeric: lining-nums; font-size: 26px; font-weight: 600; line-height: 1.2; }
+.tile-change { font-weight: 700; font-variant-numeric: tabular-nums; }
+.tile-grow-3 { background-color: var(--tile-grow-3); }
+.tile-grow-2 { background-color: var(--tile-grow-2); }
+.tile-grow-1 { background-color: var(--tile-grow-1); }
+.tile-shrink-2 { background-color: var(--tile-shrink-2); }
+.tile-shrink-1 { background-color: var(--tile-shrink-1); }
+.tile-flat { background-color: var(--tile-flat); }
+
+.t thead .col-file { width: 32%; text-align: left; }
+.t thead .col-where { width: 34%; text-align: left; }
+.t thead .col-fsize { width: 12%; }
+.t thead .col-when { width: 13%; }
+.t thead .col-open { width: 9%; }
+.t tbody th.cell-file { overflow-wrap: anywhere; }
+.t tbody td.cell-where {
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+.t tbody td.cell-strong { font-weight: 700; color: var(--ink); }
+
+.icon-button {
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--control-line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink);
+  cursor: pointer;
+}
+.icon-button:hover { background: var(--ground); }

@@ -1,0 +1,311 @@
+//! The space usage page: what takes the room in a tracked directory now, how
+//! each part changed over the last week or month, and the largest files.
+//!
+//! "Now" is the root's latest snapshot. The parts are its direct children
+//! (plus the files lying directly in it); the change of each comes from the
+//! same comparison the overview makes for a time window. The files are the
+//! largest the snapshot recorded (schema v4); a snapshot from before has none.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use diskdrift::diff::{self, DiffSelection};
+use diskdrift::error::Result;
+use diskdrift::since::DurationSecs;
+use diskdrift::storage::Storage;
+use serde::Serialize;
+
+use crate::overview::rfc3339_utc;
+
+/// Everything the space usage page shows.
+#[derive(Debug, Clone, Serialize)]
+pub struct SpacePage {
+    pub root: String,
+    /// The snapshot shown: the root's latest.
+    pub snapshot_id: i64,
+    /// RFC3339 UTC.
+    pub created_at: String,
+    pub total_bytes: u64,
+    /// The window the changes cover; 0 when changes were not asked for.
+    pub window_days: u32,
+    /// The snapshot the changes are measured from; `None` when changes were
+    /// not asked for or the root has a single snapshot.
+    pub compared_with: Option<ComparedWith>,
+    /// The direct children, biggest first.
+    pub children: Vec<SpaceChild>,
+    /// Files lying directly in the root, outside every child directory.
+    pub loose_files_bytes: u64,
+    /// The largest files under the root, biggest first.
+    pub largest_files: Vec<FileDoc>,
+    /// The snapshot recorded its largest files (not the case before schema v4).
+    pub files_recorded: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ComparedWith {
+    pub snapshot_id: i64,
+    /// RFC3339 UTC.
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SpaceChild {
+    pub path: String,
+    pub size_bytes: u64,
+    /// Change since `compared_with`: the whole size for a directory that is
+    /// new since then. `None` without a comparison.
+    pub change_bytes: Option<i128>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FileDoc {
+    pub name: String,
+    /// The directory holding it.
+    pub dir: String,
+    pub size_bytes: u64,
+    /// RFC3339 UTC, when the file system reported it.
+    pub modified_at: Option<String>,
+}
+
+/// Build the page for `wanted_root` (or, when it is `None` or not tracked,
+/// the most recently snapshotted root), with changes over `window_days`
+/// (0: none) and at most `file_limit` files. `None` without any snapshot.
+pub fn build(
+    data_dir: &Path,
+    wanted_root: Option<&str>,
+    window_days: u32,
+    file_limit: usize,
+) -> Result<Option<SpacePage>> {
+    let Some(storage) = Storage::open_if_exists(data_dir)? else {
+        return Ok(None);
+    };
+    let snapshots = storage.list_snapshots()?;
+    let Some(newest) = snapshots.iter().max_by_key(|s| s.id) else {
+        return Ok(None);
+    };
+    let root = match wanted_root {
+        Some(wanted) if snapshots.iter().any(|s| s.root_path == wanted) => wanted.to_string(),
+        _ => newest.root_path.clone(),
+    };
+    let latest = snapshots
+        .iter()
+        .filter(|s| s.root_path == root)
+        .max_by_key(|s| s.id)
+        .expect("the root has a snapshot");
+
+    let mut children = storage.get_direct_children(latest.id, &root)?;
+    children.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.path.cmp(&b.path)));
+    let in_children: u64 = children.iter().map(|c| c.size).sum();
+    let loose_files_bytes = latest.total_size_u64().saturating_sub(in_children);
+
+    // Changes: the overview's comparison for the same window, ending at the
+    // latest snapshot. A root with one snapshot has nothing to compare.
+    let mut compared_with = None;
+    let mut changes: HashMap<String, i128> = HashMap::new();
+    if window_days > 0 {
+        let selection = DiffSelection::Since {
+            duration: DurationSecs(i64::from(window_days) * 86_400),
+        };
+        if let Ok(pair) = diff::select_pair_for_root(&storage, &root, selection) {
+            if pair.before.id != pair.after.id && pair.after.id == latest.id {
+                for entry in
+                    diff::merge_children_deltas(&storage, pair.before.id, pair.after.id, &root)?
+                {
+                    changes.insert(entry.path, entry.delta);
+                }
+                compared_with = Some(ComparedWith {
+                    snapshot_id: pair.before.id,
+                    created_at: rfc3339_utc(pair.before.created_at_ms),
+                });
+            }
+        }
+    }
+
+    let largest_files: Vec<FileDoc> = storage
+        .largest_files(latest.id, &root, file_limit)?
+        .into_iter()
+        .map(|f| FileDoc {
+            name: f.name,
+            dir: f.dir,
+            size_bytes: f.size,
+            modified_at: f.modified_at_ms.map(rfc3339_utc),
+        })
+        .collect();
+    let files_recorded =
+        !largest_files.is_empty() || !storage.largest_files(latest.id, &root, 1)?.is_empty();
+
+    Ok(Some(SpacePage {
+        snapshot_id: latest.id,
+        created_at: rfc3339_utc(latest.created_at_ms),
+        total_bytes: latest.total_size_u64(),
+        window_days,
+        children: children
+            .into_iter()
+            .map(|c| SpaceChild {
+                change_bytes: compared_with
+                    .as_ref()
+                    .map(|_| changes.get(&c.path).copied().unwrap_or(0)),
+                path: c.path,
+                size_bytes: c.size,
+            })
+            .collect(),
+        compared_with,
+        loose_files_bytes,
+        largest_files,
+        files_recorded,
+        root,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use diskdrift::storage::models::{EntryToWrite, LargeFileToWrite, NewSnapshot, SnapshotExtras};
+    use tempfile::TempDir;
+
+    /// 2026-12-01T09:00:00Z.
+    const NOW: i64 = 1_796_115_600_000;
+    const DAY_MS: i64 = 86_400_000;
+
+    fn join(base: &str, name: &str) -> String {
+        Path::new(base).join(name).to_string_lossy().into_owned()
+    }
+
+    /// A snapshot of `root` with `(child, size)` directories and `loose` bytes
+    /// of files directly in it, plus the files `files` as its largest.
+    fn save(
+        storage: &mut Storage,
+        root: &str,
+        at: i64,
+        children: &[(&str, u64)],
+        loose: u64,
+        files: &[(&str, &str, u64)],
+    ) -> i64 {
+        let total = children.iter().map(|c| c.1).sum::<u64>() + loose;
+        let mut entries = vec![EntryToWrite {
+            path: root.to_string(),
+            size: total,
+            file_count: 1,
+            dir_count: children.len() as u64,
+        }];
+        entries.extend(children.iter().map(|(name, size)| EntryToWrite {
+            path: join(root, name),
+            size: *size,
+            file_count: 1,
+            dir_count: 0,
+        }));
+        storage
+            .save_snapshot_with(
+                &NewSnapshot {
+                    created_at_ms: at,
+                    root_path: root.to_string(),
+                    total_size: total,
+                    file_count: 1,
+                    dir_count: children.len() as u64,
+                    scan_duration_ms: 1,
+                    skipped_count: 0,
+                    entries,
+                },
+                &SnapshotExtras {
+                    volume: None,
+                    large_files: files
+                        .iter()
+                        .map(|(dir, name, size)| LargeFileToWrite {
+                            dir: join(root, dir),
+                            name: name.to_string(),
+                            size: *size,
+                            modified_at_ms: Some(at),
+                        })
+                        .collect(),
+                },
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn no_database_means_nothing_to_show() {
+        let data = TempDir::new().unwrap();
+        assert!(build(data.path(), None, 7, 50).unwrap().is_none());
+    }
+
+    #[test]
+    fn the_latest_snapshot_split_into_its_parts_with_their_change() {
+        let data = TempDir::new().unwrap();
+        let mut storage = Storage::init(data.path()).unwrap();
+        let root = r"C:\Users\you";
+        save(
+            &mut storage,
+            root,
+            NOW - 8 * DAY_MS,
+            &[("AppData", 100), ("Videos", 40), ("Old", 5)],
+            3,
+            &[],
+        );
+        let latest = save(
+            &mut storage,
+            root,
+            NOW,
+            &[("AppData", 130), ("Videos", 40), ("New", 20)],
+            7,
+            &[("AppData", "disk.vhdx", 90), ("Videos", "film.mkv", 30)],
+        );
+        drop(storage);
+
+        let page = build(data.path(), Some(root), 7, 50).unwrap().unwrap();
+        assert_eq!(page.snapshot_id, latest);
+        assert_eq!(page.total_bytes, 197);
+        assert_eq!(page.loose_files_bytes, 7);
+        let parts: Vec<(String, u64, Option<i128>)> = page
+            .children
+            .iter()
+            .map(|c| (c.path.clone(), c.size_bytes, c.change_bytes))
+            .collect();
+        assert_eq!(
+            parts,
+            vec![
+                (join(root, "AppData"), 130, Some(30)),
+                (join(root, "Videos"), 40, Some(0)),
+                (join(root, "New"), 20, Some(20)),
+            ]
+        );
+        assert!(page.compared_with.is_some());
+        assert!(page.files_recorded);
+        let names: Vec<&str> = page.largest_files.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["disk.vhdx", "film.mkv"]);
+        assert_eq!(page.largest_files[0].dir, join(root, "AppData"));
+
+        // Not coloured: no comparison, no changes.
+        let plain = build(data.path(), Some(root), 0, 1).unwrap().unwrap();
+        assert!(plain.compared_with.is_none());
+        assert!(plain.children.iter().all(|c| c.change_bytes.is_none()));
+        assert_eq!(plain.largest_files.len(), 1);
+    }
+
+    #[test]
+    fn a_single_snapshot_and_an_untracked_root() {
+        let data = TempDir::new().unwrap();
+        let mut storage = Storage::init(data.path()).unwrap();
+        save(
+            &mut storage,
+            r"D:\Media",
+            NOW - DAY_MS,
+            &[("Films", 50)],
+            0,
+            &[],
+        );
+        save(&mut storage, r"D:\Projects", NOW, &[("app", 10)], 0, &[]);
+        drop(storage);
+
+        // An untracked root falls back to the most recently snapshotted one.
+        let page = build(data.path(), Some(r"Z:\gone"), 7, 50)
+            .unwrap()
+            .unwrap();
+        assert_eq!(page.root, r"D:\Projects");
+        assert!(
+            page.compared_with.is_none(),
+            "one snapshot: nothing to compare"
+        );
+        assert_eq!(page.children[0].change_bytes, None);
+        assert!(!page.files_recorded);
+    }
+}

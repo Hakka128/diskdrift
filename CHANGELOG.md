@@ -8,6 +8,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Desktop app: a 空间占用 (space usage) page. A treemap shows what takes the
+  room in a tracked directory at its latest snapshot, each tile tinted by how
+  that part changed over 7 or 30 days (or not tinted); clicking a tile opens
+  its drill-down. Below it, the largest files the snapshot recorded, each
+  with a button that opens its folder.
 - Desktop app: a 磁盘 (drives) page, first in the sidebar. It lists every
   local and removable drive with its size and free space, leads with the one
   that will be full soonest (a free-space line over 7, 30 or 90 days and the

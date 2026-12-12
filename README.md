@@ -216,6 +216,9 @@ Using it (the labels in quotes are the app's own):
 - **概览 (Overview)**: what grew and shrank over the last 24 hours, 7 days or
   30 days, or between two snapshots you pick. "立即快照" takes a snapshot now.
   Click a directory to drill into it.
+- **空间占用 (Space usage)**: a treemap of what takes the room now, each
+  tile tinted by how it changed over the last 7 or 30 days, and the largest
+  files.
 - **目录下钻 (Drill-down)**: which subdirectory changed, level by level, with
   the directory's size at each snapshot.
 - **快照 (Snapshots)**: every snapshot; tick two to compare them; clean up old
