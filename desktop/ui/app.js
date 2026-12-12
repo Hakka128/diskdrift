@@ -340,7 +340,6 @@ function render() {
   if (welcome) {
     renderWelcome();
   } else if (ready) {
-    renderSidebar();
     $('ov-error').hidden = !error;
     $('ov-content').hidden = Boolean(error) || !data || !data.current;
     if (error) {
@@ -351,17 +350,6 @@ function render() {
     renderSettings();
   }
   renderScan();
-}
-
-function renderSidebar() {
-  const status = state.data && state.data.status;
-  let text = '';
-  if (status && status.initialized) {
-    text = `${formatCount(status.snapshot_count)} 个快照 · 数据库 ${formatSize(status.database_size_bytes)}`;
-  } else if (status) {
-    text = '还没有快照';
-  }
-  $('db-summary').textContent = text;
 }
 
 /** First run: pick a folder → scanning → the first snapshot is in. */

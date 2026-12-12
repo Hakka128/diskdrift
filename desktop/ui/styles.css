@@ -147,16 +147,6 @@ button:not(:disabled) { cursor: pointer; }
 .nav-item:hover { color: var(--ink); }
 .nav-item[aria-current="page"] { background: var(--card); color: var(--ink); font-weight: 600; }
 
-.sidebar-foot {
-  margin-top: auto;
-  padding: 0 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12.5px;
-  color: var(--ink-3);
-}
-
 /* The page column starts below the title bar so its scrollbar never slides
    under the window buttons. */
 .main-col {
