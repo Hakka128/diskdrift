@@ -205,6 +205,144 @@ function renderTrayCard() {
   }
 }
 
+// Fast scans: snapshots read from the NTFS volume index by a helper that
+// Windows lets run with administrator rights once the user has allowed it.
+const fastScan = {
+  state: null, // last `fast_scan_state` document
+  error: null, // reading or saving failed
+  problem: null, // the last setup did not work (this session)
+  busy: false,
+};
+
+async function loadFastScan() {
+  try {
+    fastScan.state = await tauri.core.invoke('fast_scan_state');
+    fastScan.error = null;
+  } catch (err) {
+    fastScan.error = String(err);
+  }
+  renderFastScan();
+}
+
+/** Ask Windows for the rights and set the helper up. True when it worked. */
+async function setUpFastScan() {
+  if (fastScan.busy) return false;
+  fastScan.busy = true;
+  renderFastScan();
+  let worked = false;
+  try {
+    fastScan.state = await tauri.core.invoke('set_up_fast_scan');
+    fastScan.problem = null;
+    worked = true;
+  } catch (err) {
+    fastScan.problem = String(err);
+  }
+  fastScan.busy = false;
+  await loadFastScan();
+  return worked;
+}
+
+/**
+ * Before a snapshot: the first time, offer fast scans. Resolves once the user
+ * has chosen (and Windows has asked, if they said yes); the snapshot then
+ * goes on either way.
+ */
+async function offerFastScan() {
+  let known;
+  try {
+    known = await tauri.core.invoke('fast_scan_state');
+  } catch {
+    return;
+  }
+  fastScan.state = known;
+  if (!known.supported || !known.enabled || known.setup !== 'missing' || known.declined) return;
+  if ((await askFastScan()) === 'later') {
+    try {
+      await tauri.core.invoke('decline_fast_scan');
+    } catch {
+      // Asked again next time: no harm done.
+    }
+    return;
+  }
+  await setUpFastScan();
+}
+
+/** Show the offer; resolves with 'enable' or 'later' (Esc means later). */
+function askFastScan() {
+  const dialog = $('fast-offer');
+  return new Promise((resolve) => {
+    const answer = (choice) => {
+      dialog.close();
+      resolve(choice);
+    };
+    $('fast-offer-enable').onclick = () => answer('enable');
+    $('fast-offer-later').onclick = () => answer('later');
+    dialog.oncancel = (event) => {
+      event.preventDefault();
+      answer('later');
+    };
+    dialog.showModal();
+    $('fast-offer-enable').focus();
+  });
+}
+
+function renderFastScan() {
+  const known = fastScan.state;
+  $('st-fast').hidden = !known || !known.supported;
+  if (!known) return;
+
+  const toggle = $('st-fast-on');
+  toggle.checked = known.enabled;
+  toggle.disabled = fastScan.busy;
+
+  let text = '';
+  let action = '';
+  let primary = true;
+  let trouble = fastScan.error || '';
+  if (!known.enabled) {
+    text = '已关闭，逐个目录扫描。';
+  } else if (known.setup === 'missing') {
+    if (fastScan.problem) {
+      trouble = fastScan.problem;
+      action = '再试一次';
+      primary = false;
+    } else {
+      text = '还需要管理员授权一次。授权之前仍逐个目录扫描。';
+      action = '授权';
+    }
+  } else {
+    text = '已授权。';
+    if (known.last) {
+      text += `上次快速扫描：${formatWhen(known.last.at, new Date())}，${known.last.root} 用了 ${known.last.seconds.toFixed(1)} 秒。`;
+    }
+    if (known.setup === 'outdated') {
+      text += '快速扫描组件是旧版本，重新授权就会更新。';
+      action = '重新授权';
+      primary = false;
+    }
+  }
+  const status = $('st-fast-status');
+  status.hidden = !text;
+  status.textContent = text;
+
+  const others = known.enabled ? known.other_roots : [];
+  const other = $('st-fast-other');
+  other.hidden = others.length === 0;
+  other.textContent = others.length
+    ? `${others.join('、')} 不在本机的 NTFS 磁盘上，仍逐个目录扫描。`
+    : '';
+
+  const problem = $('st-fast-problem');
+  problem.hidden = !trouble;
+  problem.textContent = trouble;
+
+  const button = $('st-fast-setup');
+  button.hidden = !action;
+  button.disabled = fastScan.busy;
+  button.textContent = fastScan.busy ? '等待 Windows 确认…' : action;
+  button.className = `btn ${primary ? 'btn-primary' : 'btn-outline'} btn-start`;
+}
+
 /** The switch on the first-run "done" card: every day at nine. */
 function renderWelcomeAuto() {
   const known = auto.state;
@@ -276,6 +414,23 @@ function initSettings() {
     const start = $('st-tray-start').checked;
     changeTray(start || $('st-tray-keep').checked, start);
   });
+
+  $('st-fast-on').addEventListener('change', async () => {
+    if (fastScan.busy) return;
+    fastScan.busy = true;
+    renderFastScan();
+    try {
+      fastScan.state = await tauri.core.invoke('set_fast_scan', {
+        enabled: $('st-fast-on').checked,
+      });
+      fastScan.error = null;
+    } catch (err) {
+      fastScan.error = String(err);
+    }
+    fastScan.busy = false;
+    renderFastScan();
+  });
+  $('st-fast-setup').addEventListener('click', () => setUpFastScan());
 
   // "立即快照" in the tray menu: the same as the button on the overview.
   tauri.event
