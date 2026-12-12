@@ -15,7 +15,7 @@ use std::time::Duration;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 
 use crate::config;
-use crate::error::Result;
+use crate::error::{DiskDriftError, Result};
 use crate::pathutil::is_direct_child;
 
 use super::migrations;
@@ -41,6 +41,12 @@ impl Storage {
     pub fn open(data_dir: &Path) -> Result<Self> {
         let db_path = config::db_path(data_dir);
         let conn = Connection::open(&db_path)?;
+        conn.busy_timeout(Duration::from_millis(5000))?;
+        // Refuse a database from a newer DiskDrift before changing anything
+        // that persists in the file (the journal mode does).
+        if migrations::schema_version(&conn)? > migrations::latest_version() {
+            return Err(DiskDriftError::NewerSchema);
+        }
         configure(&conn)?;
         let mut storage = Self {
             conn,
@@ -252,9 +258,11 @@ impl Storage {
 
     /// Time series of one path across a root's snapshots.
     ///
-    /// A single query (no N+1 loop): `snapshots` LEFT JOIN `entries`, so a
-    /// snapshot that does not contain the path still yields a point with
-    /// `size = 0` instead of dropping the timestamp. Returns
+    /// A single query (no N+1 loop): every snapshot of the root yields a
+    /// point, with `size = 0` when it does not contain the path. On Windows a
+    /// directory renamed only in letter case keeps one continuous series: each
+    /// snapshot uses the exact spelling when it has it, else another spelling
+    /// of the same name (ASCII case, as `COLLATE NOCASE` compares). Returns
     /// `(snapshot_id, created_at_ms, size)` **ascending** by snapshot id (which
     /// is monotonic with time).
     pub fn get_history_series(
@@ -263,15 +271,27 @@ impl Storage {
         path: &str,
         limit: i64,
     ) -> Result<Vec<(i64, i64, u64)>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT s.id, s.created_at, COALESCE(e.size, 0)
+        let ids = self.path_ids_any_case(path)?;
+        // The ids are integers from our own table, so listing them inline is
+        // safe; the first is the exact spelling when it exists.
+        let size = match ids.first() {
+            None => "0".to_string(),
+            Some(first) => {
+                let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+                format!(
+                    "COALESCE((SELECT e.size FROM entries e \
+                     WHERE e.snapshot_id = s.id AND e.path_id IN ({list}) \
+                     ORDER BY e.path_id = {first} DESC LIMIT 1), 0)"
+                )
+            }
+        };
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT s.id, s.created_at, {size}
              FROM snapshots s
-             LEFT JOIN entries e ON e.snapshot_id = s.id
-                 AND e.path_id = (SELECT id FROM paths WHERE path = ?2)
              WHERE s.root_path = ?1
-             ORDER BY s.id DESC LIMIT ?3",
-        )?;
-        let rows = stmt.query_map(rusqlite::params![root, path, limit], |r| {
+             ORDER BY s.id DESC LIMIT ?2"
+        ))?;
+        let rows = stmt.query_map(rusqlite::params![root, limit], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, i64>(1)?,
@@ -285,6 +305,30 @@ impl Storage {
         // We fetched newest-first to apply LIMIT; return ascending for the trend.
         out.reverse();
         Ok(out)
+    }
+
+    /// Ids of the stored spellings of `path`: the exact one first (if stored),
+    /// then, on Windows, any spelling that differs only in ASCII case.
+    fn path_ids_any_case(&self, path: &str) -> Result<Vec<i64>> {
+        let mut ids: Vec<i64> = self
+            .conn
+            .query_row("SELECT id FROM paths WHERE path = ?1", [path], |r| r.get(0))
+            .optional()?
+            .into_iter()
+            .collect();
+        #[cfg(windows)]
+        {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT id FROM paths WHERE path = ?1 COLLATE NOCASE ORDER BY id")?;
+            for id in stmt.query_map([path], |r| r.get::<_, i64>(0))? {
+                let id = id?;
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+        Ok(ids)
     }
 
     /// One directory entry by path (PK lookup). `None` when the directory was
@@ -422,7 +466,6 @@ fn delete_orphan_paths(conn: &Connection) -> rusqlite::Result<usize> {
 }
 
 fn configure(conn: &Connection) -> Result<()> {
-    conn.busy_timeout(Duration::from_millis(5000))?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;

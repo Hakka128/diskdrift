@@ -4,7 +4,7 @@
 //! advances `user_version` by one. `init` and every open run this, so a stale
 //! database is upgraded transparently and an absent one is created empty.
 
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 
 use crate::error::{DiskDriftError, Result};
 
@@ -83,10 +83,22 @@ pub fn latest_version() -> i64 {
     MIGRATIONS.len() as i64
 }
 
+/// What one migration step found once it held the write lock.
+enum Step {
+    Applied,
+    /// Another process applied this step while we waited for the lock.
+    AlreadyDone,
+    /// Another process upgraded past what this binary understands.
+    Newer,
+}
+
 /// Bring `conn` up to the latest schema version. Idempotent; refuses databases
-/// from a NEWER DiskDrift.
+/// from a NEWER DiskDrift. Safe when several processes open an old database
+/// at once: each step takes the write lock first and then re-reads the
+/// version, so a step another process has just applied is skipped rather
+/// than run twice.
 pub fn migrate(conn: &mut Connection) -> Result<()> {
-    let current: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    let current = schema_version(conn)?;
 
     if current > latest_version() {
         return Err(DiskDriftError::NewerSchema);
@@ -97,14 +109,25 @@ pub fn migrate(conn: &mut Connection) -> Result<()> {
         if target <= current {
             continue;
         }
-        let mut apply = || -> rusqlite::Result<()> {
-            let tx = conn.transaction()?;
+        let mut apply = || -> rusqlite::Result<Step> {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let now: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+            if now > latest_version() {
+                return Ok(Step::Newer);
+            }
+            if now >= target {
+                // Dropping the transaction rolls back; nothing was written.
+                return Ok(Step::AlreadyDone);
+            }
             tx.execute_batch(script)?;
             tx.pragma_update(None, "user_version", target)?;
             tx.commit()?;
-            Ok(())
+            Ok(Step::Applied)
         };
-        apply().map_err(|e| DiskDriftError::Migration(format!("v{target}: {e}")))?;
+        match apply().map_err(|e| DiskDriftError::Migration(format!("v{target}: {e}")))? {
+            Step::Applied | Step::AlreadyDone => {}
+            Step::Newer => return Err(DiskDriftError::NewerSchema),
+        }
     }
     Ok(())
 }

@@ -186,6 +186,7 @@ pub fn merge_children_deltas(
             }
         }
     }
+    pair_case_renames(&mut sizes);
 
     let scope_path = Path::new(scope);
     let mut out = Vec::with_capacity(sizes.len());
@@ -225,6 +226,41 @@ pub fn merge_children_deltas(
     });
     Ok(out)
 }
+
+/// Windows folders are case-insensitive, so a directory renamed only in letter
+/// case (`Cache` → `cache`) is stored under both spellings. Pair a spelling
+/// that only the older snapshot has with its twin that only the newer one has,
+/// so the rename reads as one directory (under the newer spelling) instead of
+/// an equal loss and gain. Names present in both snapshots under one spelling
+/// are left alone: distinct names in a case-sensitive folder are not merged.
+#[cfg(windows)]
+fn pair_case_renames(sizes: &mut BTreeMap<String, (Option<u64>, Option<u64>)>) {
+    let mut gone: std::collections::HashMap<String, Vec<String>> = Default::default();
+    let mut new = Vec::new();
+    for (path, (b, a)) in sizes.iter() {
+        match (b, a) {
+            (Some(_), None) => gone
+                .entry(path.to_lowercase())
+                .or_default()
+                .push(path.clone()),
+            (None, Some(_)) => new.push(path.clone()),
+            _ => {}
+        }
+    }
+    for new_path in new {
+        let Some(old_path) = gone.get_mut(&new_path.to_lowercase()).and_then(Vec::pop) else {
+            continue;
+        };
+        if let Some((old_size, _)) = sizes.remove(&old_path) {
+            if let Some(entry) = sizes.get_mut(&new_path) {
+                entry.0 = old_size;
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn pair_case_renames(_sizes: &mut BTreeMap<String, (Option<u64>, Option<u64>)>) {}
 
 /// Choose and validate the `(before, after)` snapshot pair.
 ///

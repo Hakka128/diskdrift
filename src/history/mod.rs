@@ -1,8 +1,9 @@
 //! History service: how a directory (or the tracked root itself) has changed
 //! across snapshots.
 //!
-//! One LEFT-JOIN query builds the whole series (no N+1), missing directories
-//! read as 0, and history is ascending by snapshot id so trends read naturally.
+//! One query builds the whole series (no N+1), missing directories read as 0,
+//! a Windows directory renamed only in letter case keeps one series, and
+//! history is ascending by snapshot id so trends read naturally.
 
 use std::path::{Path, PathBuf};
 
