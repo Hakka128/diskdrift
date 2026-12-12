@@ -53,6 +53,55 @@ jobs:
         env:
           DISKDRIFT_SCAN_METHOD: walk
 
+      # The fast-scan helper's elevated setup and removal, for real (the
+      # runner is an administrator), with a development build's names so
+      # nothing here could meet an installed DiskDrift's.
+      - name: Fast-scan setup and removal (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build -p diskdrift-desktop
+          $exe = (Resolve-Path 'target\debug\diskdrift-desktop.exe').Path
+          $name = 'DiskDrift Fast Scan (development build)'
+          $dir = Join-Path $env:ProgramFiles $name
+          $data = Join-Path $env:RUNNER_TEMP 'dd-fast'
+          New-Item -ItemType Directory -Force $data | Out-Null
+
+          $p = Start-Process $exe -ArgumentList '--fast-scan-setup', '--data-dir', "`"$data`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "setup exited with $($p.ExitCode)" }
+          if (-not (Test-Path "$dir\diskdrift-fast-scan.exe")) { throw 'the helper was not copied' }
+          if (Test-Path "$dir\task.xml") { throw 'the task definition was left behind' }
+          $xml = (schtasks /Query /TN $name /XML) -join "`n"
+          foreach ($want in '<RunLevel>HighestAvailable</RunLevel>', '(A;;FRFX;;;S-1-5-', '<Triggers />', 'diskdrift-fast-scan.exe') {
+            if (-not $xml.Contains($want)) { throw "the task lacks $want" }
+          }
+          icacls "$dir\index"
+
+          # Running it needs an interactive session, which a runner may lack.
+          $letter = (Get-Item $data).PSDrive.Name
+          New-Item -ItemType Directory -Force "$data\fast-scan" | Out-Null
+          New-Item -ItemType File -Force "$data\fast-scan\want-$letter", "$data\fast-scan\run-0123456789abcdef" | Out-Null
+          schtasks /Run /TN $name
+          $done = "$dir\index\done-0123456789abcdef"
+          $until = (Get-Date).AddSeconds(90)
+          while (-not (Test-Path $done) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 500 }
+          if (Test-Path $done) {
+            $note = Get-Content $done -Raw
+            Write-Host "helper note: $note"
+            if ($note -notmatch "$letter=ok") { throw "the helper did not read ${letter}:" }
+            Get-Item "$dir\index\$letter.ddix" | Format-List Name, Length
+          } else {
+            Write-Host '::warning::the fast-scan task did not run on this runner (no interactive session?)'
+          }
+
+          $p = Start-Process $exe -ArgumentList '--fast-scan-remove' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "removal exited with $($p.ExitCode)" }
+          if (Test-Path $dir) { throw 'the helper folder is still there' }
+          schtasks /Query /TN $name 2>$null
+          if ($LASTEXITCODE -eq 0) { throw 'the task is still there' }
+          exit 0
+
   release-smoke:
     # Minimal end-to-end sanity of the actual release binary.
     runs-on: ubuntu-latest

@@ -941,6 +941,30 @@ mod imp {
         }
         Ok(out)
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_shell_execute_struct_has_the_size_windows_expects() {
+            let expected = if cfg!(target_pointer_width = "64") {
+                112
+            } else {
+                60
+            };
+            assert_eq!(std::mem::size_of::<ShellExecuteInfo>(), expected);
+        }
+
+        #[test]
+        fn program_files_and_the_user_come_from_the_system() {
+            let dir = program_files().unwrap();
+            assert!(dir.is_absolute() && dir.is_dir(), "{}", dir.display());
+            assert!(system_dir().unwrap().join("schtasks.exe").is_file());
+            let sid = current_user_sid().unwrap();
+            assert!(sid.starts_with("S-1-5-"), "{sid}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1005,6 +1029,18 @@ mod tests {
             "<Arguments>--fast-scan-helper --data-dir &quot;C:\\Users\\林\\AppData\\Roaming\\diskdrift&quot;</Arguments>"
         ));
         assert!(crate::scheduler::element(&xml, "Description").is_some());
+    }
+
+    #[test]
+    fn the_uninstaller_removes_the_installed_names() {
+        let hooks = include_str!("../installer-hooks.nsh");
+        assert!(
+            hooks.contains(&format!("/TN \"{INSTALLED_NAME}\"")),
+            "installer-hooks.nsh must look for the task named {INSTALLED_NAME:?}"
+        );
+        assert!(hooks.contains(&format!("$PROGRAMFILES64\\{INSTALLED_NAME}\\")));
+        assert!(hooks.contains(REMOVE_ARGUMENT));
+        assert_ne!(DEVELOPMENT_NAME, INSTALLED_NAME);
     }
 
     #[test]
