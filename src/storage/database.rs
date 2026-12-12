@@ -4,10 +4,12 @@
 //! power-loss-safe, documented in DESIGN §5), foreign keys enforced, a busy
 //! timeout for the rare concurrent reader, and a migration header when opened.
 //!
-//! Schema (v3): `snapshots` (one row per scan), `paths` (each distinct
-//! directory path once) and `entries` (one row per directory per snapshot,
-//! keyed by `(snapshot_id, path_id)`). Callers only ever see path strings;
-//! the interning is internal to this module.
+//! Schema (v4): `snapshots` (one row per scan, with the volume's size and
+//! free space when known), `paths` (each distinct directory path once),
+//! `entries` (one row per directory per snapshot, keyed by
+//! `(snapshot_id, path_id)`) and `large_files` (a snapshot's largest files).
+//! Callers only ever see path strings; the interning is internal to this
+//! module.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -19,7 +21,10 @@ use crate::error::{DiskDriftError, Result};
 use crate::pathutil::is_direct_child;
 
 use super::migrations;
-use super::models::{snapshot_column_list, EntryRecord, NewSnapshot, SnapshotRecord};
+use super::models::{
+    snapshot_column_list, EntryRecord, LargeFileRecord, NewSnapshot, SnapshotExtras,
+    SnapshotRecord, VolumePoint, VolumeSpace,
+};
 
 /// Handle to the DiskDrift database.
 #[derive(Debug)]
@@ -89,6 +94,17 @@ impl Storage {
     /// snapshot reuses its `paths` row, so a repeat snapshot of the same tree
     /// adds only small integer rows.
     pub fn save_snapshot(&mut self, input: &NewSnapshot) -> Result<i64> {
+        self.save_snapshot_with(input, &SnapshotExtras::default())
+    }
+
+    /// [`Storage::save_snapshot`] plus what schema v4 records: the volume's
+    /// size and free space, and the snapshot's largest files. One transaction.
+    pub fn save_snapshot_with(
+        &mut self,
+        input: &NewSnapshot,
+        extras: &SnapshotExtras,
+    ) -> Result<i64> {
+        use crate::storage::models::u64_to_i64;
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -96,16 +112,18 @@ impl Storage {
         tx.execute(
             "INSERT INTO snapshots \
                 (created_at, root_path, total_size, file_count, dir_count, \
-                 scan_duration_ms, skipped_count, size_kind) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'apparent')",
+                 scan_duration_ms, skipped_count, size_kind, volume_total, volume_free) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'apparent', ?8, ?9)",
             rusqlite::params![
                 input.created_at_ms,
                 input.root_path,
-                crate::storage::models::u64_to_i64(input.total_size),
-                crate::storage::models::u64_to_i64(input.file_count),
-                crate::storage::models::u64_to_i64(input.dir_count),
-                crate::storage::models::u64_to_i64(input.scan_duration_ms),
-                crate::storage::models::u64_to_i64(input.skipped_count),
+                u64_to_i64(input.total_size),
+                u64_to_i64(input.file_count),
+                u64_to_i64(input.dir_count),
+                u64_to_i64(input.scan_duration_ms),
+                u64_to_i64(input.skipped_count),
+                extras.volume.map(|v| u64_to_i64(v.total)),
+                extras.volume.map(|v| u64_to_i64(v.free)),
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -131,15 +149,102 @@ impl Storage {
                 insert_entry.execute(rusqlite::params![
                     id,
                     path_id,
-                    crate::storage::models::u64_to_i64(e.size),
-                    crate::storage::models::u64_to_i64(e.file_count),
-                    crate::storage::models::u64_to_i64(e.dir_count),
+                    u64_to_i64(e.size),
+                    u64_to_i64(e.file_count),
+                    u64_to_i64(e.dir_count),
+                ])?;
+            }
+
+            let mut insert_file = tx.prepare(
+                "INSERT OR REPLACE INTO large_files (snapshot_id, dir_id, name, size, modified_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for f in &extras.large_files {
+                let dir_id = match find_path
+                    .query_row([&f.dir], |r| r.get::<_, i64>(0))
+                    .optional()?
+                {
+                    Some(dir_id) => dir_id,
+                    None => {
+                        insert_path.execute([&f.dir])?;
+                        tx.last_insert_rowid()
+                    }
+                };
+                insert_file.execute(rusqlite::params![
+                    id,
+                    dir_id,
+                    f.name,
+                    u64_to_i64(f.size),
+                    f.modified_at_ms,
                 ])?;
             }
         }
 
         tx.commit()?;
         Ok(id)
+    }
+
+    /// The largest files a snapshot recorded in `under` or below it, biggest
+    /// first, at most `limit`. Only the largest files of the whole snapshot
+    /// are recorded, so a small subtree may have none.
+    pub fn largest_files(
+        &self,
+        snapshot_id: i64,
+        under: &str,
+        limit: usize,
+    ) -> Result<Vec<LargeFileRecord>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT p.path, f.name, f.size, f.modified_at \
+             FROM large_files f JOIN paths p ON p.id = f.dir_id \
+             WHERE f.snapshot_id = ?1 \
+             ORDER BY f.size DESC, p.path, f.name",
+        )?;
+        let rows = stmt.query_map([snapshot_id], |r| {
+            Ok(LargeFileRecord {
+                dir: r.get(0)?,
+                name: r.get(1)?,
+                size: crate::storage::models::i64_to_u64(r.get(2)?),
+                modified_at_ms: r.get(3)?,
+            })
+        })?;
+        let scope = Path::new(under);
+        let mut out = Vec::new();
+        for row in rows {
+            let file = row?;
+            if crate::pathutil::is_under(Path::new(&file.dir), scope) {
+                out.push(file);
+                if out.len() == limit {
+                    break;
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The volume's size and free space at each snapshot of `root` that
+    /// recorded them (schema v4 onwards), oldest first; the newest `limit`.
+    pub fn volume_series(&self, root: &str, limit: i64) -> Result<Vec<VolumePoint>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, created_at, volume_total, volume_free FROM snapshots \
+             WHERE root_path = ?1 AND volume_total IS NOT NULL AND volume_free IS NOT NULL \
+             ORDER BY id DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(rusqlite::params![root, limit], |r| {
+            Ok(VolumePoint {
+                snapshot_id: r.get(0)?,
+                created_at_ms: r.get(1)?,
+                space: VolumeSpace {
+                    total: crate::storage::models::i64_to_u64(r.get(2)?),
+                    free: crate::storage::models::i64_to_u64(r.get(3)?),
+                },
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        out.reverse();
+        Ok(out)
     }
 
     /// Number of stored snapshots.
@@ -491,11 +596,12 @@ impl Storage {
     }
 }
 
-/// Remove `paths` rows that no `entries` row references. One pass over
-/// `entries`: SQLite builds the `NOT IN` set once.
+/// Remove `paths` rows that no `entries` or `large_files` row references. One
+/// pass over each: SQLite builds each `NOT IN` set once.
 fn delete_orphan_paths(conn: &Connection) -> rusqlite::Result<usize> {
     conn.execute(
-        "DELETE FROM paths WHERE id NOT IN (SELECT path_id FROM entries)",
+        "DELETE FROM paths WHERE id NOT IN (SELECT path_id FROM entries) \
+         AND id NOT IN (SELECT dir_id FROM large_files)",
         [],
     )
 }

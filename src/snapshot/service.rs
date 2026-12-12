@@ -10,7 +10,9 @@ use crate::config;
 use crate::error::{DiskDriftError, Result};
 use crate::pathutil::{canonicalize_scope_path, is_under, normalize_abs};
 use crate::scanner::{self, ScanOptions, ScanResult};
-use crate::storage::models::{EntryToWrite, NewSnapshot, SnapshotRecord};
+use crate::storage::models::{
+    EntryToWrite, LargeFileToWrite, NewSnapshot, SnapshotExtras, SnapshotRecord,
+};
 use crate::storage::Storage;
 
 /// Everything the CLI needs to render a completed snapshot.
@@ -174,7 +176,20 @@ impl SnapshotService {
             skipped_count: result.summary.skipped_count,
             entries,
         };
-        self.storage.save_snapshot(&input)
+        let extras = SnapshotExtras {
+            volume: crate::volume::space_of(root),
+            large_files: result
+                .largest_files
+                .iter()
+                .map(|f| LargeFileToWrite {
+                    dir: f.dir.to_string_lossy().into_owned(),
+                    name: f.name.clone(),
+                    size: f.size,
+                    modified_at_ms: f.modified_at_ms,
+                })
+                .collect(),
+        };
+        self.storage.save_snapshot_with(&input, &extras)
     }
 
     /// Build a status report without materializing storage (no DB → not

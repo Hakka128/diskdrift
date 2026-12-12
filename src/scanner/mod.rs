@@ -6,6 +6,7 @@
 
 pub mod aggregate;
 pub mod entry;
+pub mod largest;
 pub mod walker;
 
 use std::io;
@@ -15,6 +16,7 @@ use std::time::Duration;
 
 pub use aggregate::DirAgg;
 pub use entry::DirEntry;
+pub use largest::{LargeFile, LARGEST_FILES};
 
 /// Input to a scan. `root` should be an absolute, stable spelling of the
 /// directory (the snapshot service normalizes it) so that snapshot keys line
@@ -58,14 +60,16 @@ pub struct ScanWarning {
     pub kind: WarningKind,
 }
 
-/// Final output of a scan: every accounted directory + summary. There are no
-/// per-file records here by design.
+/// Final output of a scan: every accounted directory + summary, and the few
+/// largest files ([`LARGEST_FILES`] at most). Other files leave no record.
 #[derive(Debug, Clone)]
 pub struct ScanResult {
     pub root: PathBuf,
     pub entries: Vec<DirEntry>,
     pub summary: ScanSummary,
     pub warnings: Vec<ScanWarning>,
+    /// Biggest first.
+    pub largest_files: Vec<LargeFile>,
 }
 
 /// Scan `opts.root`, reporting visiting progress through `on_progress`.
