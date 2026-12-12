@@ -52,4 +52,4 @@ Initial public release.
 - Local-first: no network, no telemetry, no cloud, no accounts.
 - Excludes its own data directory from scans; never deletes user files.
 
-[0.1.0]: https://github.com/diskdrift/diskdrift/releases/tag/v0.1.0
+[0.1.0]: https://github.com/Hakka128/diskdrift/releases/tag/v0.1.0

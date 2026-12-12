@@ -185,9 +185,11 @@ methodology and raw numbers.
 
 ## Installation
 
-From a release binary (recommended): download the archive for your platform
-from the [Releases](https://github.com/Hakka128/diskdrift/releases) page and
-verify against `SHA256SUMS`.
+From a release binary (recommended): download the Windows archive
+(`diskdrift-v<version>-x86_64-pc-windows-msvc.zip`) from the
+[Releases](https://github.com/Hakka128/diskdrift/releases) page. The `.sha256`
+file next to it holds the archive's SHA-256; compare it with the output of
+`Get-FileHash` on the zip.
 
 From source:
 
