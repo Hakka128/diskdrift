@@ -48,12 +48,12 @@ anything that is not local.
   timer, that is the scheduled task's job alone. Starting the program while
   it is already running brings the existing window to the front.
 
-Not built yet: an installer. The interface is in Simplified Chinese.
+The interface is in Simplified Chinese.
 
 The scheduled task points at the program file that registered it. A
 development build therefore registers a task under its own name
 ("… (development build)") that breaks when the file moves; an installed
-build will point at the install location.
+build points at the install location.
 
 ## Run it
 
@@ -78,6 +78,41 @@ trying the app against a scratch database.
 The desktop crate is a workspace member but not a default one: plain
 `cargo build` / `cargo test` at the repository root only touch the CLI. Use
 `-p diskdrift-desktop` to build, test or lint the app.
+
+## Build the installer
+
+From `desktop/`:
+
+```
+cargo tauri build
+```
+
+writes `target/release/bundle/nsis/DiskDrift_<version>_x64-setup.exe`, an
+NSIS installer in Simplified Chinese, the app's only language. (With a second
+language in the list the installer follows the Windows display language, so
+an English Windows would get an English installer for a Chinese app.)
+
+- It installs for the current user only and needs no administrator rights.
+- Uninstalling removes the program, its shortcuts, the start-up entry and
+  the scheduled task for automatic snapshots (`installer-hooks.nsh`). The
+  snapshot database stays: the command-line tool shares it. The uninstaller's
+  "delete application data" box only clears the app's WebView cache.
+- Installing over an existing copy keeps the scheduled task and the start-up
+  entry when the installer runs silently (`/S`) or the user picks "do not
+  uninstall". Its "uninstall before installing" choice is a real uninstall:
+  both are removed, and the settings page then shows them off until they
+  are switched on again.
+- `/S` installs silently and `/D=<folder>` (last on the line, unquoted)
+  picks the folder; `uninstall.exe /S` removes it silently.
+- The installer is not code-signed, so Windows SmartScreen warns about it
+  when it has been downloaded from the internet.
+- If the WebView2 runtime is missing (it ships with Windows 11), the
+  installer downloads Microsoft's bootstrapper to install it. That is the
+  only time anything here goes online; the app itself never does.
+
+The first build downloads the NSIS toolchain and Tauri's NSIS helper plugin
+from Tauri's GitHub releases into `%LOCALAPPDATA%\tauri` and checks their
+hashes.
 
 ## Layout
 
@@ -108,5 +143,6 @@ The desktop crate is a workspace member but not a default one: plain
 - `ui/` — the page. No framework and no build step: `app.js` (shared state,
   helpers, the overview) plus one script per page, loaded in order by
   `index.html`. Every colour is a CSS variable at the top of `ui/styles.css`.
+- `installer-hooks.nsh` — what the uninstaller does beyond Tauri's default.
 - `icons/` — generated from `icon.svg` with `cargo tauri icon`; the 16-32 px
   sizes come from `icon-small.svg`, which has a heavier ring.

@@ -24,9 +24,13 @@ pub fn task_name() -> &'static str {
     if cfg!(debug_assertions) {
         "DiskDrift Automatic Snapshot (development build)"
     } else {
-        "DiskDrift Automatic Snapshot"
+        INSTALLED_TASK_NAME
     }
 }
+
+/// The task name of release builds. The uninstaller deletes the task by this
+/// name (`installer-hooks.nsh`), so the two must stay the same.
+const INSTALLED_TASK_NAME: &str = "DiskDrift Automatic Snapshot";
 
 /// The argument that makes the program take the snapshots and exit, without
 /// ever opening a window.
@@ -447,6 +451,15 @@ mod tests {
         assert!(!parse_task_xml(&ours)
             .unwrap()
             .runs(program, Path::new(r"C:\other")));
+    }
+
+    #[test]
+    fn uninstaller_deletes_the_task_by_its_installed_name() {
+        let hooks = include_str!("../installer-hooks.nsh");
+        assert!(
+            hooks.contains(&format!("/Delete /TN \"{INSTALLED_TASK_NAME}\" /F")),
+            "installer-hooks.nsh must delete the task named {INSTALLED_TASK_NAME:?}"
+        );
     }
 
     #[test]
