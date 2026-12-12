@@ -114,6 +114,10 @@ The first build downloads the NSIS toolchain and Tauri's NSIS helper plugin
 from Tauri's GitHub releases into `%LOCALAPPDATA%\tauri` and checks their
 hashes.
 
+Tagged releases build the installer the same way and attach it to the GitHub
+release, after installing it, starting it once and uninstalling it on the
+build machine (`.github/workflows/release.yml`).
+
 ## Layout
 
 - `src/overview.rs`, `src/drill.rs`, `src/snapshots.rs` — build each page's

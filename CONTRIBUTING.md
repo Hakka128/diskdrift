@@ -49,8 +49,12 @@ CI. For changes under `desktop/` (Windows), also run
 ## Branches / releases
 
 - `main` is the default branch; PRs target `main`.
-- Release candidates are tagged `v0.1.0-rc.N`, then `v0.1.0`; the release
-  workflow builds and checksums artifacts automatically.
+- Releases are tagged `vX.Y.Z` on `main` (release candidates
+  `vX.Y.Z-rc.N`), with the same version in `Cargo.toml` and
+  `desktop/Cargo.toml`. The release workflow builds the CLI archive and the
+  desktop installer, checksums them and attaches them to a draft release.
+  Run by hand, the workflow is a dry run that only keeps the files as a
+  workflow artifact.
 
 ## Code of conduct
 
