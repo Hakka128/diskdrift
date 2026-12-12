@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::Path;
 
-use diskdrift::scanner::LARGEST_FILES;
+use diskdrift::scanner::{DIR_LARGEST_FILES, DIR_LARGEST_MIN_BYTES, LARGEST_FILES};
 use diskdrift::snapshot::service::SnapshotService;
 use diskdrift::storage::models::{
     EntryToWrite, LargeFileToWrite, NewSnapshot, SnapshotExtras, VolumeSpace,
@@ -93,6 +93,68 @@ fn a_scan_keeps_only_the_largest_files() {
     assert_eq!(sizes[0], (LARGEST_FILES + 20) as u64);
     assert!(sizes.windows(2).all(|w| w[0] >= w[1]), "biggest first");
     assert_eq!(*sizes.last().unwrap(), 21, "the 20 smallest were dropped");
+}
+
+/// A file of `len` bytes whose contents are never written (fast even when big).
+fn write_len(root: &Path, rel: &str, len: u64) {
+    let path = root.join(rel);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::File::create(path).unwrap().set_len(len).unwrap();
+}
+
+#[test]
+fn a_big_directory_keeps_its_own_largest_files() {
+    let td = TempDir::new().unwrap();
+    let root = td.path().join("root");
+    // Enough mid-sized files to fill the overall list on their own...
+    for i in 0..LARGEST_FILES {
+        write(&root, &format!("other/f{i}.bin"), 1_000);
+    }
+    // ...so the small files under "big" make it only through big's own list.
+    write_len(&root, "big/huge.bin", DIR_LARGEST_MIN_BYTES);
+    for i in 1..=12 {
+        write(&root, &format!("big/small/s{i:02}.bin"), i);
+    }
+    write(&root, "tiny/t.bin", 5);
+
+    let mut service = SnapshotService::new(td.path().join("data")).unwrap();
+    let outcome = service.run_snapshot(&root, &mut |_| {}).unwrap();
+    let root_key = outcome.root_path.to_string_lossy().into_owned();
+    let storage = Storage::open(&td.path().join("data")).unwrap();
+    let under = |rel: &str| -> Vec<String> {
+        let dir = Path::new(&root_key).join(rel);
+        storage
+            .largest_files(outcome.snapshot_id, &dir.to_string_lossy(), 50)
+            .unwrap()
+            .into_iter()
+            .map(|f| f.name)
+            .collect()
+    };
+
+    // big holds 100 MiB, so its 10 largest are kept: huge.bin and the 9
+    // biggest small files.
+    let big = under("big");
+    assert_eq!(big.len(), DIR_LARGEST_FILES);
+    assert_eq!(big[0], "huge.bin");
+    assert_eq!(
+        under("big/small"),
+        [
+            "s12.bin", "s11.bin", "s10.bin", "s09.bin", "s08.bin", "s07.bin", "s06.bin", "s05.bin",
+            "s04.bin"
+        ]
+    );
+    // tiny is small and outside any big directory's list: nothing kept.
+    assert!(under("tiny").is_empty());
+    // The overall list is still there, and each file is stored once.
+    let all = storage
+        .largest_files(outcome.snapshot_id, &root_key, 1_000)
+        .unwrap();
+    assert_eq!(
+        all.len(),
+        LARGEST_FILES + 9,
+        "200 overall + 9 only big's list has"
+    );
+    assert_eq!(all[0].name, "huge.bin");
 }
 
 #[test]

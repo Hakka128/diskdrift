@@ -185,8 +185,9 @@ impl Storage {
     }
 
     /// The largest files a snapshot recorded in `under` or below it, biggest
-    /// first, at most `limit`. Only the largest files of the whole snapshot
-    /// are recorded, so a small subtree may have none.
+    /// first, at most `limit`. A scan keeps the largest files of the whole tree
+    /// and of every directory of at least 100 MiB (see `scanner::largest`),
+    /// so a small subtree outside those lists may have none.
     pub fn largest_files(
         &self,
         snapshot_id: i64,
