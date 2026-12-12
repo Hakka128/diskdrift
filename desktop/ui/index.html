@@ -51,7 +51,6 @@
         <div id="welcome-options" class="options" role="radiogroup" aria-label="要追踪的目录"></div>
         <p id="welcome-error" class="panel-error" role="alert" hidden></p>
         <button type="button" id="welcome-start" class="btn btn-primary btn-large">拍第一张快照</button>
-        <p class="note">只读取目录的名字和大小，不读文件内容。数据只存在这台电脑上，不联网。</p>
       </section>
 
       <section id="welcome-scan" class="panel" hidden>
@@ -103,7 +102,6 @@
   </div>
   <div class="sidebar-foot">
     <span id="db-summary"></span>
-    <span>数据只存在本机，不联网</span>
   </div>
 </nav>
 
@@ -249,7 +247,6 @@
     <section class="card">
       <div class="card-head">
         <h2 class="serif card-title">是哪些子目录在变</h2>
-        <span class="quiet">点目录名继续往下看 · 没有变化的子目录不列出</span>
       </div>
       <div class="table-scroll">
         <table class="t t-inspect">
@@ -266,8 +263,6 @@
       </div>
       <button type="button" id="in-more" class="more" hidden></button>
     </section>
-
-    <p class="page-foot">DiskDrift 只记录到目录这一层，不记录单个文件。这里的大小是文件的表观大小。</p>
 
   </div>
 </section>
@@ -301,7 +296,6 @@
       <section class="card sn-list">
         <div class="card-head">
           <h2 class="serif card-title">全部快照</h2>
-          <span class="quiet">勾选两个快照来对比</span>
         </div>
         <div class="table-scroll">
           <table class="t t-snapshots">
@@ -369,7 +363,6 @@
             <button type="button" id="st-cancel" class="btn btn-outline" hidden>取消</button>
             <span id="st-scan-status" class="quiet" role="status"></span>
           </div>
-          <p class="note">关掉某个目录的“自动拍”后，自动快照会跳过它，已经拍好的快照不会删除。添加目录时会立刻拍下它的第一张快照。</p>
         </section>
 
         <section class="panel">
@@ -386,7 +379,6 @@
             <input type="time" id="st-time" class="input input-time num" value="09:00"></label>
           <p id="st-auto-problem" class="panel-error" role="alert" hidden></p>
           <p id="st-auto-status" class="note"></p>
-          <p class="note">由 Windows 的任务计划在后台拍，不需要开着 DiskDrift。到点时电脑没开机，会在下次开机后补拍一张。</p>
           <p id="st-auto-dev" class="note" hidden></p>
         </section>
       </div>
@@ -397,7 +389,6 @@
           <label class="switch-row"><input type="checkbox" id="st-tray-keep" class="switch"><span class="strong">关掉窗口后留在托盘</span></label>
           <label class="switch-row"><input type="checkbox" id="st-tray-start" class="switch"><span><span class="strong">开机时启动到托盘</span><span class="soft">，不弹出窗口</span></span></label>
           <p id="st-tray-problem" class="panel-error" role="alert" hidden></p>
-          <p class="note">托盘只是方便随时打开和手动拍快照。自动快照不依赖它，两项都关着也会按时拍。</p>
           <p id="st-tray-dev" class="note" hidden></p>
         </section>
 
@@ -409,7 +400,6 @@
           </div>
           <button type="button" id="st-open-data" class="btn btn-outline btn-start">打开这个文件夹</button>
           <p class="panel-line">数据库现在占 <span id="st-db-size" class="num"></span>。<button type="button" id="st-to-snapshots" class="link">去快照页清理和压缩</button></p>
-          <p class="note">数据只存在这台电脑上，DiskDrift 不联网。</p>
         </section>
       </div>
 

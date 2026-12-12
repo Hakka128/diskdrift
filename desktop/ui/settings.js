@@ -117,15 +117,15 @@ function renderAutoCard(now) {
   problem.hidden = !trouble;
   problem.textContent = trouble || '';
 
-  let status = '';
+  // Only what the controls above do not already show: which day "weekly"
+  // means, and how the last automatic run went.
+  const status = [];
   if (!known) {
-    status = auto.error ? '' : '正在读取…';
+    if (!auto.error) status.push('正在读取…');
   } else if (!known.supported) {
-    status = '这台电脑上不能自动拍：需要 Windows 的任务计划。';
-  } else if (known.active) {
-    status = `现在是${frequency === 'weekly' ? '每周一' : '每天'} ${known.time} 拍一次。`;
-  } else {
-    status = '现在是关着的，不会自动拍。';
+    status.push('这台电脑上不能自动拍：需要 Windows 的任务计划。');
+  } else if (known.active && frequency === 'weekly') {
+    status.push('每周在周一拍。');
   }
   if (known && known.last_run) {
     const run = known.last_run;
@@ -133,9 +133,10 @@ function renderAutoCard(now) {
     if (run.taken) parts.push(`拍了 ${run.taken} 个目录`);
     if (run.skipped) parts.push(`跳过 ${run.skipped} 个`);
     if (run.failed) parts.push(`${run.failed} 个没成功`);
-    status += ` ${parts.join('，')}${run.note ? `（${run.note}）` : ''}。`;
+    status.push(`${parts.join('，')}${run.note ? `（${run.note}）` : ''}。`);
   }
-  $('st-auto-status').textContent = status;
+  $('st-auto-status').hidden = status.length === 0;
+  $('st-auto-status').textContent = status.join(' ');
 
   const dev = $('st-auto-dev');
   dev.hidden = !(known && known.development_build);
@@ -215,7 +216,7 @@ function renderWelcomeAuto() {
   if (auto.error) text = auto.error;
   else if (known && !known.supported) text = '这台电脑上不能自动拍：需要 Windows 的任务计划。';
   else if (known && known.problem) text = known.problem;
-  else if (known && known.active) text = `已经设好：每天 ${known.time} 由 Windows 的任务计划自动拍，不需要开着 DiskDrift。`;
+  else if (known && known.active) text = `已经设好：每天 ${known.time} 自动拍。`;
   note.hidden = !text;
   note.textContent = text;
 }
