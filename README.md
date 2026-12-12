@@ -91,6 +91,14 @@ stored once, and a repeat snapshot costs about 17 bytes per directory) and answe
 
 ## Quick Start
 
+DiskDrift comes in two forms that share one database:
+
+- **Desktop app** (Windows, interface in Simplified Chinese): download
+  `DiskDrift_<version>_x64-setup.exe` from the
+  [Releases](https://github.com/Hakka128/diskdrift/releases) page and run it.
+  It walks you through the first snapshot. See [Desktop app](#desktop-app).
+- **Command-line tool**, shown below and in the rest of this README.
+
 ```console
 $ diskdrift init
 $ diskdrift snapshot ~        # record a baseline
@@ -172,6 +180,30 @@ later). It installs for the current user and needs no administrator rights.
 The installer is not code-signed, so Windows SmartScreen warns about it:
 choose "More info", then "Run anyway". The `.sha256` file next to it holds its
 SHA-256.
+
+Using it (the labels in quotes are the app's own):
+
+- **First run**: pick a folder (your user folder, the whole system drive, or
+  another one), take the first snapshot, and optionally tick "每天自动拍一张"
+  (a daily automatic snapshot).
+- **概览 (Overview)**: what grew and shrank over the last 24 hours, 7 days or
+  30 days, or between two snapshots you pick. "立即快照" takes a snapshot now.
+  Click a directory to drill into it.
+- **目录下钻 (Drill-down)**: which subdirectory changed, level by level, with
+  the directory's size at each snapshot.
+- **快照 (Snapshots)**: every snapshot; tick two to compare them; clean up old
+  ones by a retention policy you set (previewed, then confirmed); compact the
+  database.
+- **设置 (Settings)**: the tracked directories, each with its own "自动拍"
+  (automatic) switch; automatic snapshots daily or weekly at a time you pick,
+  run by Windows Task Scheduler so the app need not be open; the tray and
+  start with Windows; where the data lives.
+
+Upgrading: run the new installer. When it asks, choose "请勿卸载" (do not
+uninstall); "安装前卸载" (uninstall first) switches automatic snapshots and
+start with Windows off, and you have to switch them on again in the settings.
+Uninstalling removes the program, the start-up entry and the scheduled task,
+and keeps the snapshot database, which the CLI shares.
 
 Or run it from source:
 

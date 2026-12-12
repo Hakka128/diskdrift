@@ -1,7 +1,10 @@
 # DiskDrift desktop
 
-A desktop window for DiskDrift, built with [Tauri 2](https://tauri.app). It is
-an early first cut and is not part of the `diskdrift` CLI releases yet.
+A desktop window for DiskDrift, built with [Tauri 2](https://tauri.app). Since
+v0.2.0 its Windows installer, `DiskDrift_<version>_x64-setup.exe`, is attached
+to every [GitHub release](https://github.com/Hakka128/diskdrift/releases) next
+to the CLI archive. How to use it, step by step, is in the Chinese manual,
+[`docs/README.zh-CN.md`](../docs/README.zh-CN.md#桌面应用).
 
 It calls the `diskdrift` library directly — no CLI subprocess — and uses the
 same data directory as the CLI, so both see the same snapshots. Like the CLI it
