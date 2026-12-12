@@ -87,6 +87,69 @@ fn snapshot_round_trip_persists_correct_totals() {
 }
 
 #[test]
+fn cancelled_snapshot_stores_nothing_and_the_service_stays_usable() {
+    use diskdrift::error::DiskDriftError;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let td = TempDir::new().unwrap();
+    let root = td.path().join("tree");
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    for i in 0..20 {
+        std::fs::write(root.join(format!("f{i}.txt")), vec![1u8; 10]).unwrap();
+    }
+    std::fs::write(root.join("sub").join("c.txt"), vec![3u8; 50]).unwrap();
+
+    let data_dir = td.path().join("data");
+    let mut service = SnapshotService::new(data_dir.clone()).unwrap();
+
+    // Cancel part-way through the scan, as another thread would.
+    let cancel = AtomicBool::new(false);
+    let mut on_progress = |n: u64| {
+        if n == 5 {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    };
+    let err = service
+        .run_snapshot_cancellable(&root, &mut on_progress, &cancel)
+        .unwrap_err();
+    assert!(matches!(err, DiskDriftError::Cancelled), "got: {err}");
+    {
+        let storage = Storage::open(&data_dir).unwrap();
+        assert_eq!(storage.count_snapshots().unwrap(), 0);
+        assert_eq!(storage.path_count().unwrap(), 0);
+    }
+
+    // The same service records a full snapshot once the flag is clear.
+    cancel.store(false, Ordering::Relaxed);
+    let outcome = service
+        .run_snapshot_cancellable(&root, &mut |_| {}, &cancel)
+        .unwrap();
+    assert_eq!(outcome.total_size, 250);
+    let storage = Storage::open(&data_dir).unwrap();
+    assert_eq!(storage.count_snapshots().unwrap(), 1);
+}
+
+#[test]
+fn a_missing_root_is_not_reported_as_cancelled() {
+    use diskdrift::error::DiskDriftError;
+    use std::sync::atomic::AtomicBool;
+
+    let td = TempDir::new().unwrap();
+    let mut service = SnapshotService::new(td.path().join("data")).unwrap();
+    let err = service
+        .run_snapshot_cancellable(
+            &td.path().join("nowhere"),
+            &mut |_| {},
+            &AtomicBool::new(false),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(err, DiskDriftError::RootUnavailable { .. }),
+        "got: {err}"
+    );
+}
+
+#[test]
 fn entries_match_the_scan_exactly() {
     let td = TempDir::new().unwrap();
     let data_dir = td.path().join("data");
