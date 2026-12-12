@@ -9,7 +9,7 @@ use std::time::Duration;
 use crate::config;
 use crate::error::{DiskDriftError, Result};
 use crate::pathutil::{canonicalize_scope_path, is_under, normalize_abs};
-use crate::scanner::{self, ScanOptions, ScanResult};
+use crate::scanner::{self, ScanOptions, ScanResult, VolumeIndex};
 use crate::storage::models::{
     EntryToWrite, LargeFileToWrite, NewSnapshot, SnapshotExtras, SnapshotRecord,
 };
@@ -98,6 +98,34 @@ impl SnapshotService {
         on_progress: &mut dyn FnMut(u64),
         cancel: &AtomicBool,
     ) -> Result<SnapshotOutcome> {
+        self.run_with(raw_root, cancel, |options| {
+            scanner::scan_cancellable(options, on_progress, cancel)
+        })
+    }
+
+    /// Like [`SnapshotService::run_snapshot_cancellable`], but builds the
+    /// snapshot from `index`, a volume index read earlier (the desktop app's
+    /// elevated helper reads them). Fails with
+    /// [`DiskDriftError::RootUnavailable`] when the root is not on that
+    /// volume or not in the index (say, created after it was read); an
+    /// ordinary snapshot still works then.
+    pub fn run_snapshot_with_index(
+        &mut self,
+        raw_root: &Path,
+        index: &VolumeIndex,
+        cancel: &AtomicBool,
+    ) -> Result<SnapshotOutcome> {
+        self.run_with(raw_root, cancel, |options| {
+            scanner::scan_with_index(options, index, Some(cancel))
+        })
+    }
+
+    fn run_with(
+        &mut self,
+        raw_root: &Path,
+        cancel: &AtomicBool,
+        scan: impl FnOnce(&ScanOptions) -> std::io::Result<ScanResult>,
+    ) -> Result<SnapshotOutcome> {
         let root = Self::resolve_root(raw_root)?;
         self.check_root_not_in_data_dir(&root)?;
 
@@ -116,7 +144,7 @@ impl SnapshotService {
             max_depth: None,
             method: scanner::ScanMethodChoice::Auto,
         };
-        let result = match scanner::scan_cancellable(&options, on_progress, cancel) {
+        let result = match scan(&options) {
             Ok(result) => result,
             Err(_) if cancel.load(Ordering::Relaxed) => return Err(DiskDriftError::Cancelled),
             Err(e) => {

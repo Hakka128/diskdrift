@@ -58,7 +58,7 @@ fn from_wide(buf: &[u16]) -> OsString {
 
 /// The device path (`\\?\Volume{…}`, no trailing backslash) of the volume
 /// holding `path`.
-fn volume_device(path: &Path) -> io::Result<OsString> {
+pub(crate) fn volume_device(path: &Path) -> io::Result<OsString> {
     let p = wide(path.as_os_str());
     let mut mount = vec![0u16; 32_768];
     // SAFETY: NUL-terminated input; the output length is the buffer's.
@@ -81,7 +81,7 @@ fn volume_device(path: &Path) -> io::Result<OsString> {
 }
 
 /// The MFT record number of a directory.
-fn record_of(dir: &Path) -> io::Result<usize> {
+pub(crate) fn record_of(dir: &Path) -> io::Result<usize> {
     let f = OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
@@ -237,12 +237,23 @@ pub(crate) fn read(
     cancel: Option<&AtomicBool>,
 ) -> io::Result<Volume> {
     let device = volume_device(root)?;
+    let root_rec = record_of(root)?;
+    let records = read_device(&device, on_progress, cancel)?;
+    Ok(Volume { records, root_rec })
+}
+
+/// The parsed MFT of the volume whose device path is `device`
+/// (`\\?\Volume{…}`, see [`volume_device`]).
+pub(crate) fn read_device(
+    device: &OsStr,
+    on_progress: &mut dyn FnMut(u64),
+    cancel: Option<&AtomicBool>,
+) -> io::Result<Records> {
     let mut vol = OpenOptions::new()
         .read(true)
         .custom_flags(FILE_FLAG_SEQUENTIAL_SCAN)
-        .open(&device)?;
+        .open(device)?;
     let v = volume_data(&vol)?;
-    let root_rec = record_of(root)?;
     let (runs, data_size) = mft_layout(&mut vol, &v)?;
 
     let mft_bytes = data_size.min(v.mft_valid);
@@ -284,5 +295,5 @@ pub(crate) fn read(
     if next < count {
         return Err(invalid(format!("read {next} of {count} MFT records")));
     }
-    Ok(Volume { records, root_rec })
+    Ok(records)
 }
