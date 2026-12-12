@@ -91,6 +91,8 @@
     <span class="serif">DiskDrift</span>
   </div>
   <div class="nav-list">
+    <button type="button" class="nav-item" data-view="drives">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 14h18"/><circle cx="17" cy="16.5" r="0.6"/></svg>磁盘</button>
     <button type="button" class="nav-item" data-view="overview" aria-current="page">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 20V10M12 20V4M20 20v-7"/></svg>概览</button>
     <button type="button" class="nav-item" data-view="inspect">
@@ -111,6 +113,65 @@
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
   </button>
 </div>
+
+<!-- 磁盘 -->
+<section id="view-drives" class="view" aria-label="磁盘" hidden>
+
+  <div id="dr-error" class="notice" hidden>
+    <h1 class="serif page-title">读不了磁盘</h1>
+    <p id="dr-error-text" class="lead"></p>
+  </div>
+
+  <div id="dr-content" class="stack" hidden>
+
+    <div class="toolbar">
+      <div id="dr-window" class="segmented" role="group" aria-label="按多长时间的速度预测"></div>
+    </div>
+
+    <section class="hero hero-top">
+      <div class="hero-text">
+        <div id="dr-caption" class="quiet"></div>
+        <h1 id="dr-title" class="serif hero-title"></h1>
+        <p id="dr-summary" class="hero-summary"></p>
+        <div id="dr-split" class="split" hidden>
+          <div id="dr-split-bar" class="split-bar" role="img"></div>
+          <div id="dr-split-legend" class="split-legend"></div>
+          <div><button type="button" id="dr-track-drive" class="btn btn-outline" hidden></button></div>
+        </div>
+      </div>
+      <div id="dr-chart-block" class="chart-block" hidden>
+        <div id="dr-chart-caption" class="quiet"></div>
+        <div id="dr-chart" class="free-chart"></div>
+        <div id="dr-chart-axis" class="free-axis num"></div>
+      </div>
+    </section>
+
+    <section class="drives-block">
+      <h2 class="serif card-title">所有磁盘</h2>
+      <div id="dr-cards" class="drive-cards"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2 class="serif card-title">追踪的目录</h2>
+        <button type="button" id="dr-add" class="link-button">添加目录</button>
+      </div>
+      <div class="table-scroll">
+        <table class="t">
+          <thead><tr>
+            <th scope="col" class="col-root">目录</th>
+            <th scope="col" class="col-drive">磁盘</th>
+            <th scope="col" class="col-num">现在</th>
+            <th scope="col" class="col-num">7 天变化</th>
+            <th scope="col" class="col-num">占这个盘</th>
+          </tr></thead>
+          <tbody id="dr-rows"></tbody>
+        </table>
+      </div>
+    </section>
+
+  </div>
+</section>
 
 <!-- 概览 -->
 <section id="view-overview" class="view" aria-label="概览">
@@ -413,6 +474,7 @@
 </div>
 </div>
 <script src="app.js"></script>
+<script src="drives.js"></script>
 <script src="inspect.js"></script>
 <script src="snapshots.js"></script>
 <script src="settings.js"></script>

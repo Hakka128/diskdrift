@@ -716,3 +716,98 @@ button:not(:disabled) { cursor: pointer; }
 .done-head { display: flex; align-items: center; gap: 12px; }
 .done-head svg { flex: none; }
 .done-facts { margin: 0; font-size: 15px; }
+
+/* ── 磁盘 ── */
+.hero-top { align-items: flex-start; }
+.split { margin-top: 18px; display: flex; flex-direction: column; gap: 10px; }
+.split-bar { height: 14px; display: flex; gap: 2px; border-radius: 4px; overflow: hidden; }
+.split-part { flex: 1 1 0; min-width: 2px; }
+.split-tracked { background: var(--grow-bar); }
+.split-other { background: var(--input-line); }
+.split-free { background: var(--line); }
+.split-legend { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 13px; color: var(--ink-2); }
+.split-key { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.split-swatch { flex: none; width: 10px; height: 10px; border-radius: 2px; }
+.split-swatch.split-free { outline: 1px solid var(--control-line); }
+
+.free-chart { position: relative; height: 190px; border-bottom: 1px solid var(--ink); }
+.free-plot { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.free-area { fill: var(--added-bg); }
+.free-line { fill: none; stroke: var(--grow-text); stroke-width: 2.5; stroke-linejoin: round; }
+.free-projection { fill: none; stroke: var(--grow-text); stroke-width: 2; stroke-dasharray: 6 5; }
+.free-today { fill: none; stroke: var(--input-line); stroke-width: 1; stroke-dasharray: 3 4; }
+.free-mid { position: absolute; left: 0; right: 0; top: 50%; border-top: 1px dashed var(--line); }
+.free-scale { position: absolute; z-index: 1; left: 4px; font-size: 12px; color: var(--ink-2); }
+.free-badge {
+  position: absolute;
+  z-index: 1;
+  transform: translate(-50%, calc(-100% - 8px));
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--card);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.free-axis { position: relative; height: 18px; font-size: 12px; color: var(--ink-3); }
+.free-axis-start { position: absolute; left: 0; }
+.free-axis-today { position: absolute; transform: translateX(-50%); }
+.free-axis-end { position: absolute; right: 0; }
+.free-axis-end.grow { font-weight: 600; }
+
+.drives-block { display: flex; flex-direction: column; gap: 12px; }
+.drive-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 24px; }
+.drive-card {
+  min-width: 0;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.drive-card.is-away { background: var(--ground); border-style: dashed; border-color: var(--control-line); }
+.drive-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
+.drive-name { margin: 0; font-size: 15px; font-weight: 600; }
+.drive-card.is-away .drive-name { color: var(--ink-2); }
+.drive-track { height: 10px; border-radius: 5px; background: var(--sidebar); overflow: hidden; }
+.drive-fill { height: 10px; background: var(--ink-3); }
+.drive-fill.is-tight { background: var(--grow-bar); }
+.drive-fill.is-away { background: var(--bar-quiet); }
+.drive-figures { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font-size: 13px; color: var(--ink-2); }
+.drive-foot {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.drive-status { font-weight: 600; }
+.drive-status.grow { font-weight: 700; }
+
+.t thead .col-root { width: 40%; text-align: left; }
+.t thead .col-drive { width: 12%; text-align: left; }
+.t thead .col-num { width: 16%; }
+.t tbody td.cell-left { text-align: left; }
+
+.link-button {
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.link-button:hover { color: var(--grow-text); }
+.link-button.mono { font-family: var(--font-mono); font-weight: 600; overflow-wrap: anywhere; }

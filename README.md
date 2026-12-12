@@ -210,6 +210,9 @@ Using it (the labels in quotes are the app's own):
 - **First run**: pick a folder (your user folder, the whole system drive, or
   another one), take the first snapshot, and optionally tick "每天自动拍一张"
   (a daily automatic snapshot).
+- **磁盘 (Drives)**: every drive's size and free space, and for the one
+  filling up fastest, a free-space line and the day it will be full at the
+  recent rate.
 - **概览 (Overview)**: what grew and shrank over the last 24 hours, 7 days or
   30 days, or between two snapshots you pick. "立即快照" takes a snapshot now.
   Click a directory to drill into it.

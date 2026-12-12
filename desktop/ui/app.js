@@ -291,6 +291,7 @@ async function refresh() {
 
 /** Load the data of the page that is showing, beyond the overview's. */
 function refreshPage(options) {
+  if (state.view === 'drives') loadDrives(options);
   if (state.view === 'inspect') loadInspect(options);
   if (state.view === 'snapshots') loadSnapshots(options);
   if (state.view === 'settings') {
@@ -998,6 +999,7 @@ function init() {
   }
 
   initWindowControls();
+  initDrives();
   initInspect();
   initSnapshots();
   initSettings();
