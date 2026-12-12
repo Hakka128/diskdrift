@@ -86,7 +86,7 @@ function renderSnapshots() {
 
   const now = new Date();
   const items = list.items;
-  $('sn-root').textContent = list.root;
+  renderRootButton('sn', list.root);
   $('sn-title').textContent = `${formatCount(items.length)} 个快照`;
   const newest = items[0];
   const oldest = items[items.length - 1];
@@ -312,6 +312,37 @@ function initSnapshots() {
       window.clearTimeout(pending);
       pending = window.setTimeout(() => loadSnapshots({ quiet: true }), 250);
     });
+  }
+
+  initRootButton('sn', () => snaps.list && snaps.list.root, () => loadSnapshots());
+  // − and + beside each day count; held down, they keep going.
+  for (const button of document.querySelectorAll('.step-btn')) {
+    const input = $(button.dataset.for);
+    const step = Number(button.dataset.step);
+    let timer = null;
+    const once = () => {
+      const now = /^\d+$/.test(input.value.trim()) ? Number(input.value) : POLICY_DEFAULT[input.id.slice(3)];
+      input.value = String(Math.max(input.id === 'sn-recent' ? 1 : 0, now + step));
+      input.dispatchEvent(new Event('input'));
+    };
+    const stop = () => window.clearTimeout(timer);
+    button.addEventListener('click', (event) => {
+      // A held press already counted; a click from the keyboard has detail 0.
+      if (event.detail === 0 || !button.dataset.held) once();
+      delete button.dataset.held;
+    });
+    button.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      const repeat = (delay) => {
+        timer = window.setTimeout(() => {
+          button.dataset.held = '1';
+          once();
+          repeat(70);
+        }, delay);
+      };
+      repeat(450);
+    });
+    for (const end of ['pointerup', 'pointerleave', 'pointercancel']) button.addEventListener(end, stop);
   }
 
   $('sn-compare').addEventListener('click', () => {

@@ -80,8 +80,7 @@ function renderSpace() {
     return;
   }
   const now = new Date();
-  $('sp-root').textContent = page.root;
-  $('sp-root-button').setAttribute('aria-label', `切换追踪的目录，当前 ${page.root}`);
+  renderRootButton('sp', page.root);
   $('sp-snapshot-now').disabled = Boolean(state.scan);
   renderSpaceColor();
   renderTrail(page);
@@ -92,6 +91,7 @@ function renderSpace() {
 
 /** Root › … › the directory shown; every step but the last goes back up. */
 function renderTrail(page) {
+  $('sp-up').hidden = page.trail.length < 2;
   const parts = [];
   page.trail.forEach((step, i) => {
     if (i > 0) parts.push(el('span', { class: 'trail-sep', 'aria-hidden': 'true', text: '›' }));
@@ -104,6 +104,12 @@ function renderTrail(page) {
     }
   });
   $('sp-trail').replaceChildren(...parts);
+}
+
+/** One level up from the directory shown; nothing at the root. */
+function goSpaceUp() {
+  const trail = sp.page ? sp.page.trail : [];
+  if (trail.length > 1) goSpaceDir(trail[trail.length - 2].path);
 }
 
 /** Show another directory of the same root. */
@@ -388,36 +394,6 @@ function renderFiles(page, now) {
   more.textContent = sp.allFiles ? `只看前 ${FILES_PREVIEW} 个` : `显示前 ${files.length} 个`;
 }
 
-function openSpaceRootMenu() {
-  const roots = (state.data && state.data.roots) || [];
-  const page = sp.page;
-  const now = new Date();
-  const items = roots.map((entry) => {
-    const item = el(
-      'button',
-      {
-        type: 'button',
-        class: 'menu-item',
-        role: 'menuitemradio',
-        'aria-checked': String(Boolean(page) && entry.root === page.root),
-      },
-      el('span', { class: 'mono menu-item-path', text: entry.root }),
-      el('span', {
-        class: 'menu-item-sub',
-        text: `上次 ${formatWhen(entry.latest.created_at, now)} · ${formatSize(entry.latest.total_size_bytes)}`,
-      }),
-    );
-    item.addEventListener('click', () => {
-      closeMenus();
-      selectRoot(entry.root);
-      sp.dir = null;
-      loadSpace();
-    });
-    return item;
-  });
-  openMenu($('sp-root-button'), $('sp-root-menu'), items);
-}
-
 /** A file's full path from its directory and name. */
 function filePath(file) {
   return /[\\/]$/.test(file.dir) ? file.dir + file.name : `${file.dir}\\${file.name}`;
@@ -622,12 +598,22 @@ function initSpace() {
     }),
   );
   renderSpaceColor();
-  $('sp-root-button').addEventListener('click', () => {
-    if ($('sp-root-menu').hidden) openSpaceRootMenu();
-    else closeMenus();
+  initRootButton('sp', () => sp.page && sp.page.root, () => {
+    sp.dir = null;
+    loadSpace();
   });
   $('sp-snapshot-now').addEventListener('click', () => {
     if (sp.page) startSnapshot(sp.page.root);
+  });
+  $('sp-up').addEventListener('click', goSpaceUp);
+  // Alt+↑ goes up, as in File Explorer; so does Backspace outside a text box.
+  document.addEventListener('keydown', (event) => {
+    if (state.view !== 'space' || state.welcome !== null || document.querySelector('dialog[open]')) return;
+    const typing = event.target.closest && event.target.closest('input, textarea, select, [contenteditable]');
+    const up = (event.altKey && event.key === 'ArrowUp') || (event.key === 'Backspace' && !typing && !event.altKey);
+    if (!up || !sp.page || sp.page.trail.length < 2) return;
+    event.preventDefault();
+    goSpaceUp();
   });
   $('sp-inspect').addEventListener('click', () => {
     if (sp.page) openInspect(sp.page.dir);

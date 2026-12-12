@@ -17,6 +17,8 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
+use crate::lang::tr;
+
 const TRAY_ID: &str = "diskdrift";
 const MAIN_WINDOW: &str = "main";
 
@@ -29,11 +31,30 @@ const TRAY_ICON: Image<'static> = tauri::include_image!("icons/32x32.png");
 /// page runs the same code as its own button.
 pub const SNAPSHOT_EVENT: &str = "tray-snapshot";
 
-/// The read-only "last snapshot" line of the tray menu, kept so its text can
-/// be brought up to date.
+/// The tray menu's items, kept so their text can be brought up to date: the
+/// "last snapshot" line, and all of them when the language changes.
 #[derive(Default)]
 pub struct TrayMenu {
-    last_snapshot: Mutex<Option<MenuItem<Wry>>>,
+    items: Mutex<Option<TrayItems>>,
+}
+
+struct TrayItems {
+    open: MenuItem<Wry>,
+    snapshot: MenuItem<Wry>,
+    last: MenuItem<Wry>,
+    quit: MenuItem<Wry>,
+}
+
+fn open_text() -> &'static str {
+    tr!("打开 DiskDrift", "Open DiskDrift")
+}
+
+fn snapshot_text() -> &'static str {
+    tr!("立即快照", "Take snapshot now")
+}
+
+fn quit_text() -> &'static str {
+    tr!("退出", "Quit")
 }
 
 /// Bring the main window back: from the tray, or when a second copy of the
@@ -49,25 +70,22 @@ pub fn show_main_window(app: &AppHandle) {
 /// Show or remove the tray icon. Call on the main thread.
 pub fn set_visible(app: &AppHandle, visible: bool) -> tauri::Result<()> {
     let menu_state = app.state::<TrayMenu>();
-    let mut last_snapshot = menu_state
-        .last_snapshot
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let mut items = menu_state.items.lock().unwrap_or_else(|e| e.into_inner());
 
     if !visible {
         app.remove_tray_by_id(TRAY_ID);
-        *last_snapshot = None;
+        *items = None;
         return Ok(());
     }
     if app.tray_by_id(TRAY_ID).is_some() {
         return Ok(());
     }
 
-    let open = MenuItem::with_id(app, "open", "打开 DiskDrift", true, None::<&str>)?;
-    let snapshot = MenuItem::with_id(app, "snapshot", "立即快照", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", open_text(), true, None::<&str>)?;
+    let snapshot = MenuItem::with_id(app, "snapshot", snapshot_text(), true, None::<&str>)?;
     let last = MenuItem::with_id(app, "last", last_snapshot_text(), false, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
-    let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", quit_text(), true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &snapshot, &last, &separator, &quit])?;
 
     let tray = TrayIconBuilder::with_id(TRAY_ID)
@@ -96,19 +114,33 @@ pub fn set_visible(app: &AppHandle, visible: bool) -> tauri::Result<()> {
         })
         .icon(TRAY_ICON);
     tray.build(app)?;
-    *last_snapshot = Some(last);
+    *items = Some(TrayItems {
+        open,
+        snapshot,
+        last,
+        quit,
+    });
     Ok(())
+}
+
+/// Put the menu in the language now on; does nothing while the tray is off.
+pub fn relabel(app: &AppHandle) {
+    let menu_state = app.state::<TrayMenu>();
+    let items = menu_state.items.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(items) = items.as_ref() {
+        let _ = items.open.set_text(open_text());
+        let _ = items.snapshot.set_text(snapshot_text());
+        let _ = items.last.set_text(last_snapshot_text());
+        let _ = items.quit.set_text(quit_text());
+    }
 }
 
 /// Update the "last snapshot" line; does nothing while the tray is off.
 pub fn refresh_last_snapshot(app: &AppHandle) {
     let menu_state = app.state::<TrayMenu>();
-    let last_snapshot = menu_state
-        .last_snapshot
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    if let Some(item) = last_snapshot.as_ref() {
-        let _ = item.set_text(last_snapshot_text());
+    let items = menu_state.items.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(items) = items.as_ref() {
+        let _ = items.last.set_text(last_snapshot_text());
     }
 }
 
@@ -118,7 +150,10 @@ fn last_snapshot_text() -> String {
         .and_then(|dir| Storage::open_if_exists(&dir).ok().flatten())
         .and_then(|storage| storage.latest_snapshot().ok().flatten());
     match latest.and_then(|snapshot| Local.timestamp_millis_opt(snapshot.created_at_ms).single()) {
-        Some(at) => format!("上次快照：{}", at.format("%m/%d %H:%M")),
-        None => "还没有快照".to_string(),
+        Some(at) => {
+            let at = at.format("%m/%d %H:%M");
+            tr!(format!("上次快照：{at}"), format!("Last snapshot: {at}"))
+        }
+        None => tr!("还没有快照", "No snapshots yet").to_string(),
     }
 }

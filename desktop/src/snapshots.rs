@@ -7,6 +7,10 @@
 //! snapshot, and never the user's files. On top of that, the page must have
 //! shown exactly what gets deleted: [`clean_up`] refuses to run when the plan
 //! no longer matches the ids the page previewed.
+//!
+//! A tracked root can also be removed: all of its snapshots go, under the same
+//! rule (the page shows which ones first, and nothing is deleted if that list
+//! changed), and never the last tracked root.
 
 use std::path::Path;
 
@@ -166,6 +170,87 @@ pub fn clean_up(
 }
 
 /// Shrink the database file (`VACUUM`), as `diskdrift compact` does.
+/// What the page shows before a root stops being tracked.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct RootRemoval {
+    pub root: String,
+    /// Its snapshots, oldest first: exactly what removing it deletes.
+    pub snapshot_ids: Vec<i64>,
+    /// About how much of the database file they take, by their share of the
+    /// recorded directories.
+    pub approx_bytes: u64,
+    /// No other root is tracked, so this one cannot be removed.
+    pub only_root: bool,
+}
+
+/// How a removal went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoveRoot {
+    /// This many snapshots were deleted.
+    Removed(i64),
+    /// The root's snapshots are not the ones the page showed; nothing deleted.
+    Stale,
+    /// It is the last tracked root; nothing deleted.
+    OnlyRoot,
+}
+
+/// What removing `root` would delete. `None` when it has no snapshots.
+pub fn root_removal(data_dir: &Path, root: &str) -> Result<Option<RootRemoval>> {
+    let Some(storage) = Storage::open_if_exists(data_dir)? else {
+        return Ok(None);
+    };
+    let snapshots = storage.list_snapshots()?;
+    let mut snapshot_ids = Vec::new();
+    let mut entries_here: u128 = 0;
+    let mut entries_all: u128 = 0;
+    let mut other_root = false;
+    for snapshot in &snapshots {
+        let entries = u128::try_from(storage.snapshot_entries_count(snapshot.id)?).unwrap_or(0);
+        entries_all += entries;
+        if snapshot.root_path == root {
+            snapshot_ids.push(snapshot.id);
+            entries_here += entries;
+        } else {
+            other_root = true;
+        }
+    }
+    if snapshot_ids.is_empty() {
+        return Ok(None);
+    }
+    snapshot_ids.sort_unstable();
+    let size = u128::from(storage.database_size());
+    let approx = (size * entries_here).checked_div(entries_all).unwrap_or(0);
+    Ok(Some(RootRemoval {
+        root: root.to_string(),
+        snapshot_ids,
+        approx_bytes: u64::try_from(approx).unwrap_or(u64::MAX),
+        only_root: !other_root,
+    }))
+}
+
+/// Delete every snapshot of `root`, provided they are exactly `previewed`
+/// and another root stays tracked.
+pub fn remove_root(data_dir: &Path, root: &str, previewed: &[i64]) -> Result<RemoveRoot> {
+    let Some(removal) = root_removal(data_dir, root)? else {
+        return Ok(RemoveRoot::Stale);
+    };
+    let mut previewed = previewed.to_vec();
+    previewed.sort_unstable();
+    previewed.dedup();
+    if removal.snapshot_ids != previewed {
+        return Ok(RemoveRoot::Stale);
+    }
+    if removal.only_root {
+        return Ok(RemoveRoot::OnlyRoot);
+    }
+    let Some(mut storage) = Storage::open_if_exists(data_dir)? else {
+        return Err(DiskDriftError::NotInitialized);
+    };
+    Ok(RemoveRoot::Removed(
+        storage.delete_snapshots(&removal.snapshot_ids)?,
+    ))
+}
+
 pub fn compact(data_dir: &Path) -> Result<Compacted> {
     let Some(mut storage) = Storage::open_if_exists(data_dir)? else {
         return Err(DiskDriftError::NotInitialized);
@@ -394,6 +479,67 @@ mod tests {
         assert!(clean_up(td.path(), RetentionPolicy::default(), &[], NOW).is_err());
         assert!(compact(td.path()).is_err());
         assert!(!diskdrift::config::db_path(td.path()).exists());
+    }
+
+    #[test]
+    fn a_root_removal_lists_its_snapshots_and_its_share_of_the_database() {
+        let td = seeded();
+        let removal = root_removal(td.path(), "R").unwrap().unwrap();
+        assert_eq!(removal.snapshot_ids, vec![1, 2, 3, 5]);
+        assert!(!removal.only_root);
+        // Four of the five snapshots, one recorded directory each.
+        let size = Storage::open(td.path()).unwrap().database_size();
+        assert_eq!(removal.approx_bytes, size * 4 / 5);
+        assert_eq!(root_removal(td.path(), "nowhere").unwrap(), None);
+    }
+
+    #[test]
+    fn removing_a_root_deletes_its_snapshots_only() {
+        let td = seeded();
+        assert_eq!(
+            remove_root(td.path(), "R", &[5, 3, 2, 1]).unwrap(),
+            RemoveRoot::Removed(4)
+        );
+        let left = Storage::open(td.path()).unwrap().list_snapshots().unwrap();
+        assert_eq!(left.iter().map(|s| s.id).collect::<Vec<_>>(), vec![4]);
+        assert_eq!(left[0].root_path, "other");
+    }
+
+    #[test]
+    fn removing_a_root_refuses_a_changed_list_and_the_last_root() {
+        let td = seeded();
+        // A snapshot taken since the page asked: nothing is deleted.
+        assert_eq!(
+            remove_root(td.path(), "R", &[1, 2, 3]).unwrap(),
+            RemoveRoot::Stale
+        );
+        assert_eq!(
+            Storage::open(td.path())
+                .unwrap()
+                .list_snapshots()
+                .unwrap()
+                .len(),
+            5
+        );
+
+        assert_eq!(
+            remove_root(td.path(), "other", &[4]).unwrap(),
+            RemoveRoot::Removed(1)
+        );
+        let removal = root_removal(td.path(), "R").unwrap().unwrap();
+        assert!(removal.only_root);
+        assert_eq!(
+            remove_root(td.path(), "R", &removal.snapshot_ids).unwrap(),
+            RemoveRoot::OnlyRoot
+        );
+        assert_eq!(
+            Storage::open(td.path())
+                .unwrap()
+                .list_snapshots()
+                .unwrap()
+                .len(),
+            4
+        );
     }
 
     #[test]
