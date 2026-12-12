@@ -27,6 +27,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Desktop app: the first snapshot read another way than the ones before it
   (fast scan or not) is shown as it is on the overview instead of being
   compared with them.
+- Desktop app, 空间占用: clicking a tile goes into that directory in place,
+  and a trail above the treemap goes back up; the page shows that
+  directory's parts, their change and its own largest files. A right-click
+  on a tile or a file (or its ⋯ button) can show it in File Explorer, copy
+  its path, open it in the drill-down, or move it to the Recycle Bin.
+- Desktop app: moving to the Recycle Bin, never deleting for good. A
+  confirmation shows the item's size, place and time, warns about items
+  people often regret (Docker and WSL disks, virtual machine disks, Outlook
+  archives, a Git history, AppData), and says the space returns only once
+  the Recycle Bin is emptied. Refused: anything outside the tracked
+  directories, the tracked directories themselves, whole drives, system
+  and program folders, users' own folders, anything holding DiskDrift's
+  data, system files, links, and a file that changed since the
+  confirmation opened. Windows itself asks before deleting for good an
+  item too big for the Recycle Bin.
 - Desktop app: an opening animation (2.5 s; a click or a key skips it) each
   time the window opens at start-up, and a first run of one page per step:
   hello, fast scans, the directory to track and its first snapshot, and
