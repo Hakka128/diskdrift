@@ -54,6 +54,27 @@ far inside the M1 "1M files ≈ 15 s" engineering target for tiny files.
 **DB size for 1M files ≈ 0.5 MB** because only directory aggregates are stored
 (no per-file rows) — the core architectural bet, now measured.
 
+## Real tree — a home folder
+
+The synthetic tree has only 800 directories, so it says little about database
+size, which grows with directory count. A real Windows home folder on the
+baseline machine (`C:\Users\<user>`, 286 GB, ~319,000 directories, warm
+cache, `--release`, 2026-12-11):
+
+| metric | schema v2 (one path text per row) | schema v3 (interned paths) |
+|---|---|---|
+| scan | ~31 s | ~31 s |
+| write, first snapshot | ~1.3 s | ~1.1 s |
+| write, repeat snapshot | ~1.7 s | ~0.5 s |
+| db after 1 snapshot | 114.2 MB | 79.0 MB |
+| each additional snapshot | +114.6 MB | **+5.5 MB** |
+| diff / inspect (process wall time) | ~0.46 s / ~0.41 s | ~0.37 s / ~0.34 s |
+
+Upgrading the 2-snapshot v2 database ran the v3 migration in ~1.5 s on first
+open. `diskdrift compact` then took ~0.75 s and left 79.8 MB. `diff --all`,
+`history --json` and `inspect --json` printed byte-identical output before and
+after the upgrade.
+
 ## Honesty notes
 
 - CI only runs 10k; 100k/1M are local/manual datapoints from this machine.
