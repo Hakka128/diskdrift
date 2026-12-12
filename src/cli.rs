@@ -71,7 +71,7 @@ pub enum Command {
             conflicts_with = "to"
         )]
         since: Option<String>,
-        /// Show at most N entries per group (default 10).
+        /// Show at most N entries per group (default 10; --json lists every entry).
         #[arg(long, value_name = "N")]
         limit: Option<usize>,
         /// Show every changed entry (overrides --limit).
@@ -87,7 +87,7 @@ pub enum Command {
         /// A directory inside the tracked root.
         #[arg(value_name = "PATH")]
         path: PathBuf,
-        /// Show at most N contributors (default: all).
+        /// Show at most N contributors (default: all; --json lists every one).
         #[arg(long, value_name = "N")]
         limit: Option<usize>,
         /// Emit stable JSON on stdout instead of human text.
@@ -116,7 +116,7 @@ pub enum Command {
         /// Rank shrinks instead of growth ("Disk Space Freed").
         #[arg(long)]
         shrink: bool,
-        /// Show at most N entries (default 10).
+        /// Show at most N entries (default 10; --json lists every entry).
         #[arg(long, value_name = "N")]
         limit: Option<usize>,
         /// Compare from ~N ago instead (e.g. 30m, 24h, 7d, 4w).

@@ -146,8 +146,10 @@ fn multiple_roots_are_isolated() {
     let mut storage = Storage::init(td.path()).unwrap();
     let d8 = NOW - 8 * day_ms();
     mk_snapshot(&mut storage, "R1", NOW - day_ms(), None);
+    // Taken in order (ids follow time), as real snapshots are; out-of-order
+    // timestamps are covered by clock_set_back_keeps_the_highest_id_….
+    let r2_older = mk_snapshot(&mut storage, "R2", d8 - 30 * 60_000, None);
     mk_snapshot(&mut storage, "R2", d8, None);
-    mk_snapshot(&mut storage, "R2", d8 - 30 * 60_000, None);
 
     let plan = plan_for(&storage, RetentionPolicy::default());
     assert_eq!(plan.roots.len(), 2);
@@ -155,10 +157,13 @@ fn multiple_roots_are_isolated() {
     let r2 = plan.roots.iter().find(|r| r.root == "R2").unwrap();
     assert_eq!(r1.remove.len(), 0, "single-snapshot root untouched");
     assert_eq!(
-        r2.remove.len(),
-        1,
+        r2.remove,
+        vec![r2_older],
         "R2 loses only its older same-day snapshot"
     );
+    // The executor accepts the plan (it refused the old out-of-order one).
+    let summary = PruneExecutor::apply(&mut storage, &plan).unwrap();
+    assert_eq!(summary.snapshots_removed, 1);
 }
 
 #[test]
@@ -314,6 +319,38 @@ fn executor_refuses_to_delete_a_root_latest() {
     let err = PruneExecutor::apply(&mut storage, &plan).unwrap_err();
     assert!(err.to_string().contains("refusing"));
     assert_eq!(storage.count_snapshots().unwrap(), 1);
+}
+
+#[test]
+fn clock_set_back_keeps_the_highest_id_and_apply_succeeds() {
+    // Root A: #2 was taken after #1 but the clock had been set back, so its
+    // timestamp is an hour earlier on the same (old) day. Root B has an
+    // ordinary removable snapshot, which must not be held hostage by A.
+    let td = TempDir::new().unwrap();
+    let mut storage = Storage::init(td.path()).unwrap();
+    let d10 = NOW - 10 * day_ms();
+    let a1 = mk_snapshot(&mut storage, "A", d10, None);
+    let a2 = mk_snapshot(&mut storage, "A", d10 - 3_600_000, None);
+    let b_old = mk_snapshot(&mut storage, "B", d10 - 2 * 3_600_000, None);
+    let b_same_day = mk_snapshot(&mut storage, "B", d10 + 3_600_000, None);
+    let b_latest = mk_snapshot(&mut storage, "B", NOW, None);
+
+    let plan = plan_for(&storage, RetentionPolicy::default());
+    let a = plan.roots.iter().find(|r| r.root == "A").unwrap();
+    assert!(
+        a.keep_ids().contains(&a2),
+        "highest id is the latest: {a:?}"
+    );
+    assert!(a.remove.is_empty(), "{a:?}");
+    let b = plan.roots.iter().find(|r| r.root == "B").unwrap();
+    assert_eq!(b.remove, vec![b_old]);
+
+    let summary = PruneExecutor::apply(&mut storage, &plan).unwrap();
+    assert_eq!(summary.snapshots_removed, 1);
+    for id in [a1, a2, b_same_day, b_latest] {
+        assert!(storage.get_snapshot(id).unwrap().is_some(), "#{id} kept");
+    }
+    assert!(storage.get_snapshot(b_old).unwrap().is_none());
 }
 
 #[test]

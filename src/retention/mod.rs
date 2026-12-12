@@ -163,7 +163,11 @@ pub fn build_plan(
         let mut keep_recent = Vec::new();
         let mut keep_daily = Vec::new();
         let mut keep_weekly = Vec::new();
-        let latest_id = recs.last().map(|s| s.id);
+        // "Latest" is the highest id, as everywhere else in DiskDrift (and in
+        // `PruneExecutor::apply`), not the newest timestamp: after the clock
+        // was set back, a newer snapshot can carry an older time, and a plan
+        // that removed it would be refused as a whole.
+        let latest_id = recs.iter().map(|s| s.id).max();
 
         // Daily/weekly buckets: value = latest candidate kept (ascending
         // iteration ⇒ later candidate wins ties deterministically).
@@ -185,8 +189,9 @@ pub fn build_plan(
         keep_weekly.extend(weekly.values().copied());
 
         // Invariant: the root's LATEST snapshot is always preserved, even if
-        // it would otherwise be culled (only possible when every snapshot of
-        // the root is older than the whole window).
+        // it would otherwise be culled (when every snapshot of the root is
+        // older than the whole window, or when it lost its daily/weekly slot
+        // to an older snapshot with a later timestamp).
         if let Some(id) = latest_id {
             if !keep_recent.contains(&id) && !keep_daily.contains(&id) && !keep_weekly.contains(&id)
             {
