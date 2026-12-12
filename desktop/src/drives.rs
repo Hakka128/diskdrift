@@ -324,6 +324,7 @@ mod tests {
             label: label.map(str::to_string),
             kind: VolumeKind::Fixed,
             space: VolumeSpace { total, free },
+            file_system: Some("NTFS".into()),
         }
     }
 

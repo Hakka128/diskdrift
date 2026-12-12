@@ -11,6 +11,7 @@ mod auto;
 mod choice;
 mod drill;
 mod drives;
+mod fastscan;
 mod lock;
 mod messages;
 mod overview;
@@ -403,6 +404,7 @@ fn run_snapshot(
     cancel: &AtomicBool,
 ) -> LibResult<JsonSnapshotReportV1> {
     let data_dir = data_dir()?;
+    let indexes = fastscan::indexes_for(&data_dir, &[path.to_path_buf()], cancel);
     let mut service = SnapshotService::new(data_dir)?;
 
     let mut last_report = Instant::now();
@@ -414,7 +416,7 @@ fn run_snapshot(
             let _ = on_progress.send(visited);
         }
     };
-    let outcome = service.run_snapshot_cancellable(path, &mut report, cancel)?;
+    let outcome = fastscan::snapshot(&mut service, path, &indexes, &mut report, cancel)?;
     Ok(JsonSnapshotReportV1::build(&outcome))
 }
 
@@ -571,16 +573,88 @@ fn set_tray(app: AppHandle, keep_in_tray: bool, start_in_tray: bool) -> Result<T
     Ok(tray_state_now(&app))
 }
 
+#[tauri::command]
+fn fast_scan_state() -> Result<fastscan::FastScanState, String> {
+    let dir = data_dir().map_err(|e| messages::describe(&e))?;
+    Ok(fastscan::state(&dir))
+}
+
+/// The settings switch. Off, snapshots walk; the helper stays set up.
+#[tauri::command]
+fn set_fast_scan(enabled: bool) -> Result<fastscan::FastScanState, String> {
+    let dir = data_dir().map_err(|e| messages::describe(&e))?;
+    let mut settings = settings::load(&dir);
+    settings.fast_scan = enabled;
+    settings::save(&dir, &settings).map_err(|e| format!("保存设置没有成功：{e}"))?;
+    Ok(fastscan::state(&dir))
+}
+
+/// Set fast scans up: Windows asks the user for administrator rights once.
+#[tauri::command]
+async fn set_up_fast_scan() -> Result<fastscan::FastScanState, String> {
+    let dir = data_dir().map_err(|e| messages::describe(&e))?;
+    let asked = dir.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || fastscan::set_up(&asked))
+        .await
+        .map_err(|e| format!("设置意外中断：{e}"))?;
+    match result {
+        Ok(()) => {
+            let mut settings = settings::load(&dir);
+            settings.fast_scan = true;
+            settings.fast_scan_declined = false;
+            settings::save(&dir, &settings).map_err(|e| format!("保存设置没有成功：{e}"))?;
+            Ok(fastscan::state(&dir))
+        }
+        Err(fastscan::SetupError::Declined) => Err("没有获得授权，仍逐个目录扫描。".to_string()),
+        Err(fastscan::SetupError::Failed(why)) => Err(format!("快速扫描没有设好：{why}")),
+    }
+}
+
+/// "以后再说": do not offer fast scans again by ourselves.
+#[tauri::command]
+fn decline_fast_scan() -> Result<(), String> {
+    let dir = data_dir().map_err(|e| messages::describe(&e))?;
+    let mut settings = settings::load(&dir);
+    settings.fast_scan_declined = true;
+    settings::save(&dir, &settings).map_err(|e| format!("保存设置没有成功：{e}"))
+}
+
+/// The data directory given after `--data-dir`, if any.
+fn data_dir_argument(arguments: &[String]) -> Option<PathBuf> {
+    arguments
+        .iter()
+        .position(|argument| argument == scheduler::DATA_DIR_ARGUMENT)
+        .and_then(|at| arguments.get(at + 1))
+        .map(PathBuf::from)
+}
+
+/// The fast-scan runs (see `fastscan`): the elevated setup and removal,
+/// and the helper the task starts. `None` when this is none of them.
+fn fast_scan_run(arguments: &[String]) -> Option<i32> {
+    let has = |wanted: &str| arguments.iter().any(|argument| argument == wanted);
+    if has(fastscan::REMOVE_ARGUMENT) {
+        return Some(fastscan::run_remove());
+    }
+    let setup = has(fastscan::SETUP_ARGUMENT);
+    if !setup && !has(fastscan::HELPER_ARGUMENT) {
+        return None;
+    }
+    // Both are given the data directory explicitly; they never guess it.
+    let Some(data_dir) = data_dir_argument(arguments) else {
+        return Some(2);
+    };
+    Some(if setup {
+        fastscan::run_setup(&data_dir)
+    } else {
+        fastscan::run_helper(&data_dir)
+    })
+}
+
 /// The headless run Windows Task Scheduler starts: take the scheduled
 /// snapshots, note what happened, and return the exit code. No window, no
 /// webview, nothing left running.
 fn scheduled_run(arguments: &[String]) -> i32 {
-    let explicit = arguments
-        .iter()
-        .position(|argument| argument == scheduler::DATA_DIR_ARGUMENT)
-        .and_then(|at| arguments.get(at + 1))
-        .map(PathBuf::from);
-    let data_dir = match explicit {
+    let data_dir = match data_dir_argument(arguments) {
         Some(dir) => dir,
         None => match data_dir() {
             Ok(dir) => dir,
@@ -595,6 +669,9 @@ fn scheduled_run(arguments: &[String]) -> i32 {
 
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = fast_scan_run(&arguments) {
+        std::process::exit(code);
+    }
     if arguments
         .iter()
         .any(|argument| argument == scheduler::RUN_ARGUMENT)
@@ -654,6 +731,10 @@ fn main() {
             set_root_auto,
             tray_state,
             set_tray,
+            fast_scan_state,
+            set_fast_scan,
+            set_up_fast_scan,
+            decline_fast_scan,
             set_maximize_button_area
         ])
         .run(tauri::generate_context!())

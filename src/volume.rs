@@ -28,6 +28,8 @@ pub struct Volume {
     pub label: Option<String>,
     pub kind: VolumeKind,
     pub space: VolumeSpace,
+    /// Its file system, such as `NTFS` or `exFAT`, when the system tells.
+    pub file_system: Option<String>,
 }
 
 /// The size and free space of the volume holding `path` (any directory on it).
@@ -117,10 +119,12 @@ mod imp {
         (ok != 0 && total > 0).then_some(VolumeSpace { total, free })
     }
 
-    fn label_of(root: &[u16]) -> Option<String> {
+    /// The volume's label and file system name.
+    fn info_of(root: &[u16]) -> (Option<String>, Option<String>) {
         let mut name = [0u16; 261];
-        // SAFETY: `root` is NUL-terminated; `name` is a live buffer of the
-        // length given; the other out-pointers may be null.
+        let mut fs_name = [0u16; 261];
+        // SAFETY: `root` is NUL-terminated; `name` and `fs_name` are live
+        // buffers of the lengths given; the other out-pointers may be null.
         let ok = quietly(|| unsafe {
             GetVolumeInformationW(
                 root.as_ptr(),
@@ -129,16 +133,19 @@ mod imp {
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                0,
+                fs_name.as_mut_ptr(),
+                fs_name.len() as u32,
             )
         });
         if ok == 0 {
-            return None;
+            return (None, None);
         }
-        let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
-        let label = String::from_utf16_lossy(&name[..len]).trim().to_string();
-        (!label.is_empty()).then_some(label)
+        let text = |buffer: &[u16]| {
+            let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+            let value = String::from_utf16_lossy(&buffer[..len]).trim().to_string();
+            (!value.is_empty()).then_some(value)
+        };
+        (text(&name), text(&fs_name))
     }
 
     pub fn list() -> Vec<Volume> {
@@ -157,11 +164,13 @@ mod imp {
                     _ => return None,
                 };
                 let space = space_of(&root)?;
+                let (label, file_system) = info_of(&root_wide);
                 Some(Volume {
-                    label: label_of(&root_wide),
+                    label,
                     root,
                     kind,
                     space,
+                    file_system,
                 })
             })
             .collect()

@@ -79,6 +79,12 @@ pub struct Settings {
     pub start_in_tray: bool,
     /// The "still running in the tray" hint has been shown once.
     pub tray_hint_shown: bool,
+    /// Build snapshots from the NTFS volume index when the fast-scan helper
+    /// is set up (see `fastscan`). On unless the user turned it off.
+    pub fast_scan: bool,
+    /// The user answered "以后再说" to the offer to set fast scans up: the app
+    /// does not offer it again by itself.
+    pub fast_scan_declined: bool,
 }
 
 impl Default for Settings {
@@ -91,6 +97,8 @@ impl Default for Settings {
             keep_in_tray: false,
             start_in_tray: false,
             tray_hint_shown: false,
+            fast_scan: true,
+            fast_scan_declined: false,
         }
     }
 }
@@ -117,6 +125,11 @@ impl Settings {
         text.push_str(&format!("keep_in_tray={}\n", flag(self.keep_in_tray)));
         text.push_str(&format!("start_in_tray={}\n", flag(self.start_in_tray)));
         text.push_str(&format!("tray_hint_shown={}\n", flag(self.tray_hint_shown)));
+        text.push_str(&format!("fast_scan={}\n", flag(self.fast_scan)));
+        text.push_str(&format!(
+            "fast_scan_declined={}\n",
+            flag(self.fast_scan_declined)
+        ));
         for root in &self.auto_off_roots {
             text.push_str(&format!("auto_off_root={root}\n"));
         }
@@ -145,6 +158,10 @@ impl Settings {
                 "start_in_tray" => settings.start_in_tray = flag.unwrap_or(settings.start_in_tray),
                 "tray_hint_shown" => {
                     settings.tray_hint_shown = flag.unwrap_or(settings.tray_hint_shown)
+                }
+                "fast_scan" => settings.fast_scan = flag.unwrap_or(settings.fast_scan),
+                "fast_scan_declined" => {
+                    settings.fast_scan_declined = flag.unwrap_or(settings.fast_scan_declined)
                 }
                 "frequency" => {
                     settings.frequency = Frequency::parse(value).unwrap_or(settings.frequency)
@@ -186,13 +203,15 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    fn missing_file_means_defaults_with_everything_off() {
+    fn missing_file_means_the_defaults() {
         let td = TempDir::new().unwrap();
         let settings = load(td.path());
         assert_eq!(settings, Settings::default());
         assert!(!settings.auto_snapshot);
         assert!(!settings.keep_in_tray);
         assert!(!settings.start_in_tray);
+        assert!(settings.fast_scan, "fast scans are on unless turned off");
+        assert!(!settings.fast_scan_declined);
         assert!(settings.root_is_automatic("anything"));
         assert!(!path(td.path()).exists(), "reading creates nothing");
     }
@@ -211,6 +230,8 @@ mod tests {
             keep_in_tray: true,
             start_in_tray: true,
             tray_hint_shown: true,
+            fast_scan: false,
+            fast_scan_declined: true,
         };
         // Paths keep their spaces, `=` and non-ASCII characters.
         settings.set_root_automatic(r"D:\My Files\a=b", false);
