@@ -44,8 +44,8 @@ pub struct SnapshotRow {
     /// RFC3339 UTC.
     pub created_at: String,
     pub total_size_bytes: u64,
-    /// Change from the previous snapshot of the same root; `None` for the
-    /// first, and when the previous one was read another way.
+    /// Change from the previous snapshot of the same root read the same way
+    /// (walk or volume index); `None` for the first one read that way.
     pub delta_from_previous_bytes: Option<i128>,
     /// The policy would delete this snapshot.
     pub will_remove: bool,
@@ -120,22 +120,23 @@ pub fn list(
         Err(e) => return Err(e),
     };
 
-    // Oldest first to take each delta against its predecessor, then flip. A
-    // predecessor read another way (volume index or walk) counts differently,
-    // so there is no delta against it, as the comparing pages do.
+    // Oldest first to take each delta against the previous snapshot read the
+    // same way (walk or volume index: they count differently), then flip. The
+    // first one read a way has none, as on the comparing pages.
     let mut items = Vec::new();
-    let mut previous: Option<&SnapshotRecord> = None;
+    let mut previous: std::collections::HashMap<&str, &SnapshotRecord> =
+        std::collections::HashMap::new();
     for snapshot in snapshots.iter().filter(|s| s.root_path == root) {
         items.push(SnapshotRow {
             snapshot_id: snapshot.id,
             created_at: rfc3339_utc(snapshot.created_at_ms),
             total_size_bytes: snapshot.total_size_u64(),
             delta_from_previous_bytes: previous
-                .filter(|prev| prev.scan_method == snapshot.scan_method)
+                .get(snapshot.scan_method.as_str())
                 .map(|prev| signed_delta(prev.total_size_u64(), snapshot.total_size_u64())),
             will_remove: removed.contains(&snapshot.id),
         });
-        previous = Some(snapshot);
+        previous.insert(&snapshot.scan_method, snapshot);
     }
     items.reverse();
 
@@ -428,9 +429,10 @@ mod tests {
                 )
                 .unwrap();
         };
-        read(NOW - 2 * DAY_MS, 100, "walk");
-        read(NOW - DAY_MS, 80, "index");
-        read(NOW, 90, "index");
+        read(NOW - 3 * DAY_MS, 100, "walk");
+        read(NOW - 2 * DAY_MS, 80, "index");
+        read(NOW - DAY_MS, 90, "index");
+        read(NOW, 101, "walk");
         drop(storage);
 
         let list = list(td.path(), Some("D"), policy(7, 30, 365), NOW)
@@ -441,8 +443,9 @@ mod tests {
             .iter()
             .map(|r| r.delta_from_previous_bytes)
             .collect();
-        // Newest first: +10 against the other index read, none across the switch.
-        assert_eq!(deltas, vec![Some(10), None, None]);
+        // Newest first: each against the previous one read the same way; the
+        // first index read has nothing to compare with.
+        assert_eq!(deltas, vec![Some(1), Some(10), None, None]);
     }
 
     #[test]

@@ -137,6 +137,7 @@ const EN = {
   '过去 {words}': 'Past {words}',
   '上次快照之前的 {words}': '{words} before the last snapshot',
   '快照 #{a}（{whenA}）→ #{b}（{whenB}）': 'Snapshot #{a} ({whenA}) → #{b} ({whenB})',
+  ' · 两张快照的扫描方式不同': ' · the two were read different ways',
   ' 现在 {after}': ' is now {after}',
   ' 从 {before} 增长到 {after}': ' grew from {before} to {after}',
   '，其中 ': ', of which ',

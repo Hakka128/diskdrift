@@ -45,6 +45,8 @@ pub struct DrillComparison {
     pub sizes: Vec<SizePoint>,
     /// How many snapshots that span holds before capping.
     pub total_points: usize,
+    /// The two snapshots were read different ways (a hand-picked pair).
+    pub read_differently: bool,
 }
 
 /// The directory's size in one snapshot (0 when it did not exist then).
@@ -138,6 +140,7 @@ pub fn build(
             since,
             sizes,
             total_points,
+            read_differently: pair.before.scan_method != pair.after.scan_method,
         }),
     }))
 }
