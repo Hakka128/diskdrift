@@ -164,20 +164,16 @@ pub fn refusal(path: &Path, roots: &[String], protected: &Protected) -> Option<S
     None
 }
 
-/// The path with no link (symbolic link or junction) on the way to it: the
-/// disk resolves it to the same place it reads. A path through a link may
-/// lead anywhere, a system folder too, whatever its text says.
+/// No link (symbolic link or junction) among the folders leading to `path`:
+/// a path through a link may lead anywhere, a system folder too, whatever
+/// its text says. Each folder is asked itself, so other spellings of the
+/// same place (8.3 short names, letter case) do not count as links, and
+/// neither do OneDrive's placeholders (reparse points that are not links).
 fn reaches_itself(path: &Path) -> bool {
-    let Ok(real) = std::fs::canonicalize(path) else {
-        return false;
-    };
-    let text = real.to_string_lossy();
-    let plain = text
-        .strip_prefix(r"\\?\")
-        .filter(|rest| !rest.starts_with("UNC\\"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| real.clone());
-    paths_equal(&plain, path)
+    path.ancestors().skip(1).all(|dir| {
+        dir.as_os_str().is_empty()
+            || std::fs::symlink_metadata(dir).is_ok_and(|m| !m.file_type().is_symlink())
+    })
 }
 
 /// A word about items people often regret moving.
@@ -1085,6 +1081,36 @@ mod tests {
             preview(&root.join("plain.bin"), &roots, &none).refusal,
             None
         );
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_short_name_on_the_way_is_not_a_link() {
+        // GitHub's runners keep TEMP under an 8.3 name (RUNNER~1).
+        let td = tempfile::TempDir::new().unwrap();
+        let long = td.path().join("AFolderWithALongName");
+        std::fs::create_dir_all(&long).unwrap();
+        std::fs::write(long.join("x.bin"), b"x").unwrap();
+        let out = std::process::Command::new("cmd")
+            .args(["/C", "for", "%I", "in"])
+            .arg(format!("(\"{}\")", long.display()))
+            .args(["do", "@echo", "%~sI"])
+            .output()
+            .unwrap();
+        let short = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let roots = vec![td.path().to_string_lossy().into_owned()];
+        let through_short = Path::new(&short).join("x.bin");
+        if through_short.exists() {
+            let preview = preview(&through_short, &roots, &Protected::default());
+            assert!(
+                preview
+                    .refusal
+                    .as_deref()
+                    .is_none_or(|why| !why.contains("链接")),
+                "{short}: {:?}",
+                preview.refusal
+            );
+        }
     }
 
     #[test]
