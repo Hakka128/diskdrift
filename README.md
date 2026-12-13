@@ -215,6 +215,11 @@ Using it (the labels in quotes are the app's own):
   "每天自动拍一张" / "Take a snapshot every day", and say whether the app
   may check for new versions ("自动检查" / "Check automatically"; off unless
   you choose it).
+- **Upgrading fast scans** — If Settings shows an outdated helper, choose
+  **Settings → Fast scan → Allow again** (设置 → 快速扫描 → 重新授权) and
+  approve the Windows administrator prompt once. Until then the old helper
+  continues to provide full indexes. A fresh full index establishes the
+  checkpoint for subsequent incremental scans.
 - **磁盘 (Drives)**: every drive's size and free space, and for the one
   filling up fastest, a free-space line and the day it will be full at the
   recent rate.

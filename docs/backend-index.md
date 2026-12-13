@@ -69,9 +69,14 @@ listing and one analysis result. It budgets their estimated retained
 capacities together at 256 MiB and evicts detail first. Oversized results
 may not survive for another page. Temporary scan buffers, active responses,
 the SQLite page cache and allocator overhead are outside that estimate.
-The direct summary holds up to 16 non-empty files per directory from a
-committed manual scan. A restart, eviction or a partial incremental refresh
-can leave some directories without a summary.
+The direct summaries have a separate 16 MiB allowance within that budget.
+They hold up to 16 non-empty files per directory from a committed manual scan.
+A successful incremental scan replaces only affected directories when its
+base snapshot matches the cached generation. If the delta itself exceeds
+the allowance, the old generation is discarded to avoid stale names.
+Restarting or hiding the window in the tray releases the in-memory views.
+Scans finishing while hidden cannot repopulate them. After eviction,
+request a live listing if a summary is unavailable.
 
 Large independent MFT blocks, grouped file reductions, sorts and recognition
 work use a shared pool with at most eight workers under normal conditions.
@@ -87,8 +92,12 @@ the data directory before upgrading if you need an older binary. The stored
 parent key selects candidates only. The path and direct relationship are
 checked before returning a row.
 
-Protocol 2 of the optional desktop helper accepts numeric journal hints
-for a requested fixed drive. Protocol 1 remains usable for full indexes.
+The optional desktop helper uses protocol 3 for journal hints and responses.
+Older helpers can still provide full indexes. To enable incremental reads,
+choose **Settings → Fast scan → Allow again** and approve the Windows prompt.
+This also replaces preview protocol 2 helpers that misread the USN reason.
+Checkpoints created by that decoder require a fresh full index once.
+Past snapshots are preserved. A new scan cannot repair old history.
 The CLI can use the journal when it already has volume access. Forced walks
 skip the journal. There is no elevation prompt in the query path and no
 attempt to enable, resize or reset a journal.

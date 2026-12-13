@@ -26,6 +26,12 @@ use super::models::{
     SnapshotRecord, VolumePoint, VolumeSpace,
 };
 
+// Never resume a preview checkpoint made with timestamp bits as reason
+// flags. A policy mismatch forces one fresh baseline without changing history.
+fn checkpoint_policy(excluded: &str) -> String {
+    format!("usn-v3|{excluded}")
+}
+
 /// Handle to the DiskDrift database.
 #[derive(Debug)]
 pub struct Storage {
@@ -162,7 +168,7 @@ impl Storage {
                         batch.journal as i64,
                         batch.next,
                         ids[root_id] as i64,
-                        policy
+                        checkpoint_policy(policy)
                     ],
                 )?;
             }
@@ -263,7 +269,7 @@ impl Storage {
                 "SELECT j.snapshot_id,j.volume,j.journal,j.cursor,j.root_ref FROM journal_roots j
             WHERE j.snapshot_id=(SELECT MAX(id) FROM snapshots WHERE root_path=?1)
              AND j.policy=?2",
-                (root, policy),
+                (root, checkpoint_policy(policy)),
                 |r| {
                     Ok(crate::scanner::journal::Baseline {
                         snapshot: r.get(0)?,

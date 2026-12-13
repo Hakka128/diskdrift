@@ -80,9 +80,10 @@ fn load(store: &Storage, snapshot: i64) -> rusqlite::Result<(Vec<DirEntry>, Vec<
 }
 
 fn read_direct(path: &Path, id: u64, cancel: &AtomicBool) -> io::Result<Vec<FileItem>> {
-    if journal::reference(path)? != id
-        || crate::snapshot::SnapshotService::resolve_root(path).map_err(|_| stale())? != path
-    {
+    // A case-only rename keeps the stored spelling and the file reference.
+    // Keep both identity checks and reject a different canonical target.
+    let canonical = crate::snapshot::SnapshotService::resolve_root(path).map_err(|_| stale())?;
+    if journal::reference(path)? != id || !crate::pathutil::paths_equal(&canonical, path) {
         return Err(stale());
     }
     let mut files = vec![];
@@ -165,7 +166,7 @@ pub(super) fn apply(
         return Err(stale());
     }
     let dirty = affected(batch, &by_id)?;
-    let mut direct = DirectFiles::default();
+    let mut direct = DirectFiles::delta(base.snapshot);
     let mut files = store
         .largest_files(base.snapshot, key, usize::MAX)
         .map_err(io::Error::other)?
@@ -344,6 +345,11 @@ mod tests {
         assert!(affected(&batch, &dirs).is_err());
         batch.changes[0].reason = 0x80000001;
         assert_eq!(affected(&batch, &dirs).unwrap(), HashSet::from([0]));
+        for unsafe_reason in [0x1000, 0x2000, 0x10000, 0x100000] {
+            batch.changes[0].reason = 0x8000_0000 | unsafe_reason;
+            assert!(affected(&batch, &dirs).is_err());
+        }
+        batch.changes[0].reason = 0x8000_0001;
         batch.changes[0].attributes = 16;
         assert!(affected(&batch, &dirs).is_err());
     }
@@ -358,12 +364,33 @@ mod integration {
         storage::models::{EntryToWrite, NewSnapshot, SnapshotExtras},
     };
     #[test]
+    fn case_only_root_rename_allows_a_direct_reread_of_the_stored_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let old = temp.path().join("Original");
+        std::fs::create_dir(&old).unwrap();
+        let stored = SnapshotService::resolve_root(&old).unwrap();
+        let id = journal::reference(&stored).unwrap();
+        let new = temp.path().join("original");
+        std::fs::rename(&old, &new).unwrap();
+        if !old.exists() {
+            return;
+        } // case-sensitive directory
+        std::fs::write(new.join("current.txt"), b"abc").unwrap();
+        let entries = read_direct(&stored, id, &AtomicBool::new(false)).unwrap();
+        assert_eq!(entries[0].name, "current.txt");
+        assert!(read_direct(&stored, id ^ 1, &AtomicBool::new(false)).is_err());
+    }
+
+    #[test]
     fn checkpoint_survives_restart_and_drift_requires_a_full_read() {
         let d = tempfile::tempdir().unwrap();
         let data = d.path().join("db");
         let root = SnapshotService::resolve_root(d.path()).unwrap();
         let id = journal::reference(&root).unwrap();
         let name = root.to_string_lossy().to_string();
+        let untouched = root.join("untouched");
+        std::fs::create_dir(&untouched).unwrap();
+        let sibling_id = journal::reference(&untouched).unwrap();
         let nd = NewSnapshot {
             created_at_ms: 10,
             root_path: name.clone(),
@@ -372,12 +399,20 @@ mod integration {
             dir_count: 1,
             scan_duration_ms: 0,
             skipped_count: 0,
-            entries: vec![EntryToWrite {
-                path: name.clone(),
-                size: 0,
-                file_count: 0,
-                dir_count: 1,
-            }],
+            entries: vec![
+                EntryToWrite {
+                    path: name.clone(),
+                    size: 0,
+                    file_count: 0,
+                    dir_count: 1,
+                },
+                EntryToWrite {
+                    path: untouched.to_string_lossy().into_owned(),
+                    size: 0,
+                    file_count: 0,
+                    dir_count: 0,
+                },
+            ],
         };
         let mut b = Batch {
             volume: crate::scanner::volume_of(&root).unwrap(),
@@ -393,7 +428,7 @@ mod integration {
         };
         let policy = data.to_string_lossy();
         store
-            .save_checkpoint(&nd, &extras, Some((&b, &[id], &policy)))
+            .save_checkpoint(&nd, &extras, Some((&b, &[id, sibling_id], &policy)))
             .unwrap();
         drop(store);
         let cancel = AtomicBool::new(false);
@@ -412,10 +447,14 @@ mod integration {
         let out = service.run_journal(&root, &b, None, &cancel).unwrap();
         assert_eq!((out.file_count, out.total_size), (1, 3));
         assert_eq!(service.unchanged_from(), None);
-        assert_eq!(
-            service.take_direct().unwrap().get(&root).unwrap()[0].name,
-            "test.txt"
-        );
+        let mut prior = DirectFiles::default();
+        prior.add(&untouched, []);
+        let direct = service
+            .take_direct()
+            .unwrap()
+            .with_previous(Some((empty.snapshot_id, prior)));
+        assert_eq!(direct.get(&root).unwrap()[0].name, "test.txt");
+        assert_eq!(direct.get(&untouched), Some([].as_slice()));
         assert!(service.run_journal(&root, &b, None, &cancel).is_err());
         b.start = 11;
         assert!(service
@@ -425,5 +464,13 @@ mod integration {
         let db = Storage::open(&data).unwrap();
         assert_eq!(db.count_snapshots().unwrap(), 3);
         assert_eq!(db.baseline(&name, &policy).unwrap().unwrap().cursor, 11);
+        db.connection()
+            .execute("UPDATE journal_roots SET policy=?1", [policy.as_ref()])
+            .unwrap();
+        assert!(
+            db.baseline(&name, &policy).unwrap().is_none(),
+            "discard old decoder checkpoints"
+        );
+        assert_eq!(db.count_snapshots().unwrap(), 3);
     }
 }

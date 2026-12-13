@@ -56,13 +56,17 @@ pub struct SnapshotService {
 impl SnapshotService {
     /// Open (and if needed create + migrate) the storage. Idempotent init.
     pub fn new(data_dir: PathBuf) -> Result<Self> {
-        let storage = Storage::init(&data_dir)?;
-        Ok(Self {
-            data_dir,
+        Ok(Self::from_storage(Storage::init(&data_dir)?))
+    }
+
+    /// Also used for hint lookups, which must not create a new database.
+    pub fn from_storage(storage: Storage) -> Self {
+        Self {
+            data_dir: storage.data_dir().to_owned(),
             storage,
             direct: None,
             unchanged_from: None,
-        })
+        }
     }
 
     /// The spelling a root already has in the database when `root` is that

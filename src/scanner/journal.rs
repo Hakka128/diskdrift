@@ -10,7 +10,7 @@ mod tests {
         record[8] = 18;
         record[16] = 31;
         record[24] = 40;
-        record[35] = 128;
+        record[40..44].copy_from_slice(&0x8000_0001u32.to_le_bytes());
         record[56] = 2;
         record[58] = 60;
         assert_eq!(decode(&record, 40, 41).unwrap()[0].parent, 31);
@@ -21,6 +21,38 @@ mod tests {
         record[4] = 2;
         record[0] = 0;
         assert!(decode(&record, 40, 41).is_err());
+    }
+    #[test]
+    fn v2_reason_is_independent_of_timestamp_and_source_info() {
+        // Serialize the Windows SDK USN_RECORD_V2 fields in declaration order.
+        // Deliberately set conflicting flags in the neighboring fields.
+        for (i, reason) in [0x8000_0001u32, 0x1000, 0x2000, 0x10000, 0x100000, 0]
+            .into_iter()
+            .enumerate()
+        {
+            let mut record = Vec::new();
+            record.extend(64u32.to_le_bytes());
+            record.extend(2u16.to_le_bytes());
+            record.extend(0u16.to_le_bytes());
+            record.extend(78u64.to_le_bytes());
+            record.extend(56u64.to_le_bytes());
+            record.extend((42 + i as i64).to_le_bytes());
+            record.extend((0x01da_1234_0000_0000u64 | u64::from(!reason)).to_le_bytes());
+            record.extend(reason.to_le_bytes());
+            record.extend(0x8000_4000u32.to_le_bytes()); // SourceInfo
+            record.extend(987u32.to_le_bytes()); // SecurityId
+            record.extend(0x420u32.to_le_bytes()); // FileAttributes
+            record.extend(2u16.to_le_bytes());
+            record.extend(60u16.to_le_bytes());
+            record.extend([b'x', 0, 0, 0]);
+            let changes = decode(&record, 42, 48).unwrap();
+            let event = &changes[0];
+            assert_eq!(
+                (event.file, event.parent, event.attributes),
+                (78, 56, 0x420)
+            );
+            assert_eq!(event.reason, reason);
+        }
     }
     #[test]
     fn validates_epoch() {
@@ -115,7 +147,9 @@ fn decode(mut data: &[u8], mut lower: i64, upper: i64) -> io::Result<Vec<Change>
         out.push(Change {
             file: u64::from_le_bytes(field(data, 8)?),
             parent: u64::from_le_bytes(field(data, 16)?),
-            reason: u32::from_le_bytes(field(data, 32)?),
+            // USN_RECORD_V2 (winioctl.h): USN at 24, LARGE_INTEGER
+            // TimeStamp at 32, DWORD Reason at 40, SourceInfo at 44.
+            reason: u32::from_le_bytes(field(data, 40)?),
             attributes: u32::from_le_bytes(field(data, 52)?),
         });
         data = &data[length..];

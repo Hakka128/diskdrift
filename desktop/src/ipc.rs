@@ -98,6 +98,37 @@ mod tests {
         assert!(c.direct.is_some());
     }
     #[test]
+    fn hiding_the_window_releases_data_and_rejects_late_publication() {
+        let d = tempfile::tempdir().unwrap();
+        let _writer = Storage::init(d.path()).unwrap();
+        let queries = Queries::default();
+        let generation = {
+            let mut state = queries.0.lock().unwrap();
+            state.observe(d.path()).unwrap();
+            let generation = state.next();
+            state.direct = Some((1, DirectFiles::default()));
+            state.files = Some(("r".into(), "r".into(), generation, Arc::default()));
+            state.history = Some(("r".into(), generation, 1, Some(3), 2));
+            generation
+        };
+        queries.set_in_tray(true);
+        {
+            let mut state = queries.0.lock().unwrap();
+            assert!(state.observer.is_none());
+            assert!(state.direct.is_none() && state.files.is_none() && state.history.is_none());
+            // A scan started before hide or a background page must not pin data.
+            state.publish(d.path(), 2, DirectFiles::default());
+            state.files = Some(("r".into(), "r".into(), generation, Arc::default()));
+            state.trim();
+            assert!(state.direct.is_none() && state.files.is_none() && state.observer.is_none());
+        }
+        queries.set_in_tray(false);
+        let mut state = queries.0.lock().unwrap();
+        state.publish(d.path(), 3, DirectFiles::default());
+        assert_eq!(state.direct.as_ref().unwrap().0, 3);
+        assert_ne!(state.next(), generation);
+    }
+    #[test]
     fn another_writer_invalidates_cached_pages() {
         let d = tempfile::tempdir().unwrap();
         let writer = Storage::init(d.path()).unwrap();
@@ -130,6 +161,7 @@ pub struct Queries(Mutex<Cache>);
 
 #[derive(Default)]
 struct Cache {
+    in_tray: bool,
     observer: Option<(Storage, i64)>,
     seq: u64,
     file_bytes: usize,
@@ -328,7 +360,25 @@ impl Cache {
             .map(|(s, _)| s)
             .ok_or_else(|| "no_snapshot".into())
     }
+    fn publish(&mut self, dir: &Path, id: i64, direct: DirectFiles) {
+        if self.in_tray {
+            return;
+        }
+        // The commit changes data_version. Save the previous generation
+        // before observe invalidates the other pages and their cursors.
+        let previous = self.direct.take();
+        if self.observe(dir).is_ok() {
+            self.clear();
+            self.direct = Some((id, direct.with_previous(previous)));
+            self.trim();
+        }
+    }
     fn trim(&mut self) {
+        if self.in_tray {
+            self.clear();
+            self.observer = None;
+            return;
+        }
         let size = self.space.as_ref().map_or(0, |(_, v)| v.bytes);
         let direct = self.direct.as_ref().map_or(0, |(_, v)| v.bytes());
         let files = if self.files.is_some() {
@@ -360,8 +410,18 @@ impl Cache {
     }
 }
 impl Queries {
+    pub fn set_in_tray(&self, hidden: bool) {
+        if let Ok(mut state) = self.0.lock() {
+            state.in_tray = hidden;
+            state.trim();
+        }
+    }
+
     pub fn reuse(&self, from: i64, to: i64) {
         if let (Ok(mut state), Ok(dir)) = (self.0.lock(), data_dir()) {
+            if state.in_tray {
+                return;
+            }
             let saved = state.direct.take().filter(|(id, _)| *id == from);
             if state.observe(&dir).is_ok() {
                 state.clear();
@@ -372,11 +432,7 @@ impl Queries {
 
     pub fn publish(&self, id: i64, direct: DirectFiles) {
         if let (Ok(mut state), Ok(dir)) = (self.0.lock(), data_dir()) {
-            if state.observe(&dir).is_ok() {
-                state.clear();
-                state.direct = Some((id, direct));
-                state.trim();
-            }
+            state.publish(&dir, id, direct);
         }
     }
     fn access<R>(&self, read: impl FnOnce(&mut Cache) -> Result<R, String>) -> Result<R, String> {
@@ -403,6 +459,17 @@ impl Queries {
         for _ in 0..2 {
             let observed = {
                 let mut cache = self.0.lock().map_err(|_| "index_unavailable")?;
+                if cache.in_tray {
+                    // A hidden WebView may still request a legacy space page.
+                    // Answer it without opening a persistent observer or caching.
+                    let generation = cache.next();
+                    drop(cache);
+                    let page = space::build(&dir, key.0.as_deref(), key.1.as_deref(), key.2, key.3)
+                        .map_err(describe)?;
+                    return page
+                        .map(|p| read(&View::new(p, None, generation)))
+                        .transpose();
+                }
                 cache.observe(&dir)?;
                 if let Some((_, view)) = cache.space.as_ref().filter(|(k, _)| k == &key) {
                     return read(view).map(Some);
@@ -412,6 +479,9 @@ impl Queries {
             let page = space::build(&dir, key.0.as_deref(), key.1.as_deref(), key.2, key.3)
                 .map_err(describe)?;
             let mut cache = self.0.lock().map_err(|_| "index_unavailable")?;
+            if cache.in_tray {
+                continue;
+            }
             cache.observe(&dir)?;
             if cache.observer.as_ref().map(|(_, v)| *v) != observed {
                 continue;

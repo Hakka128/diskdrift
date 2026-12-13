@@ -660,6 +660,12 @@ fn set_maximize_button_area(area: snap_layout::ButtonArea) {
 /// Passed by Windows when it starts the program at log-on: stay in the tray.
 const TRAY_ARGUMENT: &str = "--tray";
 
+fn hide_in_tray(window: &WebviewWindow) {
+    if window.hide().is_ok() {
+        window.state::<Arc<ipc::Queries>>().set_in_tray(true);
+    }
+}
+
 /// While "keep in the tray" is on, closing the window hides it instead of
 /// quitting. The first time, say so, or the program would seem to be gone.
 fn keep_in_tray_on_close(window: &WebviewWindow) {
@@ -677,7 +683,7 @@ fn keep_in_tray_on_close(window: &WebviewWindow) {
         }
         api.prevent_close();
         if settings.tray_hint_shown {
-            let _ = handle.hide();
+            hide_in_tray(&handle);
             return;
         }
         settings.tray_hint_shown = true;
@@ -692,7 +698,7 @@ fn keep_in_tray_on_close(window: &WebviewWindow) {
             .title("DiskDrift")
             .parent(&handle)
             .show(move |_| {
-                let _ = window.hide();
+                hide_in_tray(&window);
             });
     });
 }
@@ -1098,6 +1104,7 @@ fn main() {
             lang::set(lang::resolve(settings.language));
             tray::set_visible(app.handle(), settings.keep_in_tray)?;
             let show = !(start_in_tray && settings.keep_in_tray);
+            app.state::<Arc<ipc::Queries>>().set_in_tray(!show);
             app.manage(Launch {
                 show,
                 shown: AtomicBool::new(false),
@@ -1115,8 +1122,8 @@ fn main() {
                     let window = window.clone();
                     std::thread::spawn(move || {
                         std::thread::sleep(Duration::from_secs(3));
-                        if !window.is_visible().unwrap_or(true) {
-                            let _ = window.show();
+                        if !window.is_visible().unwrap_or(true) && window.show().is_ok() {
+                            window.state::<Arc<ipc::Queries>>().set_in_tray(false);
                         }
                     });
                 }

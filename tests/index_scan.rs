@@ -27,6 +27,40 @@ fn elevated(path: &Path) -> bool {
     fs::File::open(volume_of(path)).is_ok()
 }
 
+/// Exercise live record offsets separately from the synthetic decoder tests.
+/// Never enable a journal, change volume settings or request elevation.
+#[test]
+fn live_usn_reports_close_and_both_sides_of_a_rename() {
+    use diskdrift::scanner::journal;
+    let temp = TempDir::new().unwrap();
+    let root = temp.path();
+    if !elevated(root) {
+        eprintln!("Skipping live USN test: no volume access");
+        return;
+    }
+    let mark = match journal::read(root, None) {
+        Ok(mark) => mark,
+        Err(e) if matches!(e.raw_os_error(), Some(1 | 50 | 1178 | 1179)) => {
+            eprintln!("Skipping live USN test: no active journal ({e})");
+            return;
+        }
+        Err(e) => panic!("cannot query USN journal: {e}"),
+    };
+    let old = root.join("before.txt");
+    fs::write(&old, b"test").unwrap();
+    let id = journal::reference(&old).unwrap();
+    let parent = journal::reference(root).unwrap();
+    fs::rename(old, root.join("after.txt")).unwrap();
+    let batch = journal::read(root, Some((mark.journal, mark.next))).unwrap();
+    let reasons = batch
+        .changes
+        .iter()
+        .filter(|c| c.file == id && c.parent == parent)
+        .fold(0u32, |bits, c| bits | c.reason);
+    // CLOSE, RENAME_OLD_NAME, RENAME_NEW_NAME and FILE_CREATE.
+    assert_eq!(reasons & 0x8000_3100, 0x8000_3100);
+}
+
 /// Make Windows write out what it caches for the volume, so the index on
 /// disk shows the files this test just made.
 fn flush_volume(path: &Path) {

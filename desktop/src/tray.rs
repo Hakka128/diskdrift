@@ -8,7 +8,7 @@
 //! automatic snapshots belong to the scheduled task alone (see `scheduler`),
 //! so the two can never each take one.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use chrono::{Local, TimeZone};
 use diskdrift::storage::Storage;
@@ -62,7 +62,9 @@ fn quit_text() -> &'static str {
 pub fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.unminimize();
-        let _ = window.show();
+        if window.show().is_ok() {
+            app.state::<Arc<crate::ipc::Queries>>().set_in_tray(false);
+        }
         let _ = window.set_focus();
     }
 }

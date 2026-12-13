@@ -16,7 +16,7 @@
 //!   it.
 //!
 //! Empty request filenames specify fixed drive letters, a nonce and
-//! optional numeric USN checkpoints. Protocol 2 can return a bounded list
+//! optional numeric USN checkpoints. Protocol 3 can return a bounded list
 //! of changes without names instead of the full drive index. The helper
 //! writes only in its protected index folder. The app,
 //! with ordinary rights, builds its snapshots from those files and deletes
@@ -57,7 +57,7 @@ const VERSION_FILE: &str = "version.txt";
 /// What the installed helper speaks: the request and answer files it
 /// reads and writes. Raised only when that changes, so updating the app
 /// does not ask for administrator rights again each time.
-const HELPER_PROTOCOL: &str = "protocol 2";
+const HELPER_PROTOCOL: &str = "protocol 3";
 use diskdrift::scanner::journal;
 #[derive(Default)]
 pub struct Batch {
@@ -95,12 +95,10 @@ fn hints<'a>(names: impl Iterator<Item = &'a str>, nonce: &str) -> Hints {
     out
 }
 
-/// Whether the version file of an installed helper speaks this app's
-/// protocol. Helpers set up by 0.4.x wrote the app version there; they
-/// speak protocol 1.
+/// Protocol 1 (including 0.4.x) only returns full indexes. Protocol 2
+/// decoded the timestamp as the reason. Both need an explicit upgrade.
 fn speaks_our_protocol(version_file: &str) -> bool {
-    let written = version_file.trim();
-    written == HELPER_PROTOCOL || written == "protocol 1" || written.starts_with("0.4.")
+    version_file.trim() == HELPER_PROTOCOL
 }
 const TASK_FILE: &str = "task.xml";
 const INDEX_DIR: &str = "index";
@@ -320,35 +318,44 @@ fn request(data_dir: &Path, letters: &BTreeSet<char>, cancel: &AtomicBool, hints
     batch
 }
 
+fn journal_hints(data_dir: &Path, roots: &[PathBuf], letters: &BTreeSet<char>) -> Hints {
+    let Ok(Some(store)) = Storage::open_if_exists(data_dir) else {
+        return Hints::new();
+    };
+    let service = SnapshotService::from_storage(store);
+    let mut hints = Hints::new();
+    for &letter in letters {
+        let mut group = roots.iter().filter(|r| drive_letter(r) == Some(letter));
+        if let (Some(root), None) = (group.next(), group.next()) {
+            // The scan and its checkpoint must use the same stored spelling.
+            if let Ok(Some(base)) = service.journal_baseline(root) {
+                hints.insert(letter, (base.journal, base.cursor));
+            }
+        }
+    }
+    hints
+}
+
 /// Volume indexes for `roots` from the helper, when the user wants fast
 /// scans and they are set up. Empty otherwise, or when anything goes wrong:
 /// those roots are then walked.
 pub fn indexes_for(data_dir: &Path, roots: &[PathBuf], cancel: &AtomicBool) -> Batch {
-    if !settings::load(data_dir).fast_scan
-        || setup_state() == Setup::Missing
-        || cancel.load(std::sync::atomic::Ordering::Relaxed)
-    {
+    if !settings::load(data_dir).fast_scan || cancel.load(Ordering::Relaxed) {
+        return Batch::default();
+    }
+    let setup = setup_state();
+    if setup == Setup::Missing {
         return Batch::default();
     }
     let letters: BTreeSet<_> = roots.iter().filter_map(|r| drive_letter(r)).collect();
     if letters.is_empty() {
         return Batch::default();
     }
-    let mut hints = Hints::new();
-    if let Ok(Some(store)) = diskdrift::storage::Storage::open_if_exists(data_dir) {
-        for &letter in &letters {
-            let mut group = roots.iter().filter(|r| drive_letter(r) == Some(letter));
-            if let (Some(root), None) = (group.next(), group.next()) {
-                if let Ok(root) = SnapshotService::resolve_root(root) {
-                    if let Ok(Some(base)) =
-                        store.baseline(&root.to_string_lossy(), &data_dir.to_string_lossy())
-                    {
-                        hints.insert(letter, (base.journal, base.cursor));
-                    }
-                }
-            }
-        }
-    }
+    let hints = if setup == Setup::Ready {
+        journal_hints(data_dir, roots, &letters)
+    } else {
+        Hints::new()
+    };
     let batch = request(data_dir, &letters, cancel, &hints);
     for (&letter, index) in &batch.indexes {
         if roots
@@ -1068,7 +1075,7 @@ mod imp {
                 let incremental = delta.is_some();
                 if let Some(batch) = delta.or_else(|| journal::read(&root, None).ok()) {
                     if let Ok(json) = serde_json::to_string(&batch) {
-                        journals.push_str(&format!("journal-{letter}={json}\n"));
+                        journals.push_str(&format!("journal-v3-{letter}={json}\n"));
                         if incremental {
                             results.push((letter, Ok(())));
                             continue;
@@ -1164,7 +1171,7 @@ mod imp {
                 continue;
             }
             let file = index.join(format!("{letter}.ddix"));
-            let prefix = format!("journal-{letter}=");
+            let prefix = format!("journal-v3-{letter}=");
             if let Some(batch) = note
                 .lines()
                 .find_map(|s| s.strip_prefix(&prefix))
@@ -1292,6 +1299,41 @@ mod tests {
         assert_ne!(DEVELOPMENT_NAME, INSTALLED_NAME);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn hints_follow_the_same_case_only_rename_as_the_snapshot() {
+        let d = tempfile::tempdir().unwrap();
+        let data = d.path().join("db");
+        let old = d.path().join("Original");
+        fs::create_dir(&old).unwrap();
+        let mut service = SnapshotService::new(data.clone()).unwrap();
+        let snap = service
+            .run_snapshot_cancellable(&old, &mut |_| {}, &AtomicBool::new(false))
+            .unwrap();
+        drop(service);
+        let store = Storage::open(&data).unwrap();
+        let new = d.path().join("original");
+        fs::rename(&old, &new).unwrap();
+        if !old.exists() {
+            return;
+        } // case-sensitive directory
+        let letter = drive_letter(&new).unwrap();
+        // Seed the existing snapshot with a checkpoint, without volume access.
+        store
+            .connection()
+            .execute(
+                "INSERT INTO journal_roots VALUES(?1, 'vol', 42, 123, 5, ?2)",
+                (snap.snapshot_id, format!("usn-v3|{}", data.display())),
+            )
+            .unwrap();
+        let letters = BTreeSet::from([letter]);
+        assert_eq!(
+            journal_hints(&data, std::slice::from_ref(&new), &letters),
+            Hints::from([(letter, (42, 123))])
+        );
+        assert!(journal_hints(&data, &[new.clone(), new], &letters).is_empty());
+    }
+
     #[test]
     fn hint_is_scoped_to_one_nonce_and_fixed_width_numbers() {
         let names = [
@@ -1307,10 +1349,11 @@ mod tests {
     }
     #[test]
     fn a_helper_counts_as_current_by_its_protocol_not_the_app_version() {
-        assert!(speaks_our_protocol("protocol 2\n"));
-        assert!(speaks_our_protocol("protocol 1\n"));
-        assert!(speaks_our_protocol("0.4.0"), "set up by 0.4.0");
-        assert!(speaks_our_protocol("0.4.1\r\n"), "set up by 0.4.1");
+        assert!(!speaks_our_protocol("protocol 1\n"));
+        assert!(!speaks_our_protocol("0.4.0"));
+        assert!(!speaks_our_protocol("0.4.1\r\n"));
+        assert!(!speaks_our_protocol("protocol 2\n"), "old USN decoder");
+        assert!(speaks_our_protocol("protocol 3\r\n"));
         assert!(!speaks_our_protocol("protocol 0"));
         assert!(!speaks_our_protocol("0.3.9"));
         assert!(!speaks_our_protocol(""));

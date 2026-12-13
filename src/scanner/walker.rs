@@ -185,7 +185,8 @@ pub(crate) fn run(
                     top.agg.add_file(size);
                     let for_dir = top.files.would_keep(size);
                     let for_all = largest.would_keep(size);
-                    let for_direct = ft.is_file()
+                    let for_direct = !direct.is_full()
+                        && ft.is_file()
                         && size > 0
                         && (top.direct.len() < crate::index::TOP
                             || top.direct.last().is_some_and(|f| f.size < size));
