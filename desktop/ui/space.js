@@ -28,7 +28,11 @@ const sp = {
   allFiles: false,
   width: 0, // treemap width it was last laid out for
   dir: null, // the directory shown; null: the root
-  recycled: new Set(), // paths moved to the Recycle Bin from this page
+  // Paths moved away from this page: 'moved' (in the Recycle Bin) or 'gone'
+  // (not seen to arrive there). They describe the snapshot shown when they
+  // happened; a newer snapshot shows the disk as it is, so they go.
+  recycled: new Map(),
+  recycledFor: null, // `${root}#${snapshot_id}` the marks belong to
 };
 
 async function loadSpace({ quiet = false } = {}) {
@@ -45,6 +49,11 @@ async function loadSpace({ quiet = false } = {}) {
     sp.page = page;
     // The backend falls back to the root for a directory that is gone.
     if (page) sp.dir = page.dir;
+    const shown = page ? `${page.root}#${page.snapshot_id}` : null;
+    if (shown !== sp.recycledFor) {
+      sp.recycled.clear();
+      sp.recycledFor = shown;
+    }
     sp.error = null;
   } catch (err) {
     if (seq !== sp.seq) return;
@@ -338,9 +347,14 @@ function renderFiles(page, now) {
         el('td', {
           class: 'none',
           colspan: '5',
-          text: page.files_recorded
-            ? t('这里没有文件。')
-            : t('这张快照拍于更新之前，没有记录文件；下次快照之后就有了。'),
+          text: !page.files_recorded
+            ? t('这张快照拍于更新之前，没有记录文件；下次快照之后就有了。')
+            : page.file_count === 0
+              ? t('这里没有文件。')
+              : t('这里有 {count} 个文件，都没有大到被这次快照记下来。', {
+                  count: formatCount(page.file_count),
+                  n: page.file_count,
+                }),
         }),
       ),
     );
@@ -360,7 +374,7 @@ function renderFiles(page, now) {
             'th',
             { scope: 'row', class: 'cell-file' },
             el('span', { class: 'recycled-name', text: file.name }),
-            el('span', { class: 'pill', text: t('已移到回收站') }),
+            el('span', { class: 'pill', text: recycledWords(path) }),
           ),
           el('td', { class: 'cell-where', text: where }),
           el('td', { text: formatSize(file.size_bytes) }),
@@ -403,6 +417,11 @@ function renderFiles(page, now) {
   more.textContent = sp.allFiles
     ? t('只看前 {n} 个', { n: FILES_PREVIEW })
     : t('显示前 {n} 个', { n: files.length });
+}
+
+/** What became of an item moved away from this page. */
+function recycledWords(path) {
+  return sp.recycled.get(path) === 'gone' ? t('已不在原处') : t('已移到回收站');
 }
 
 /** A file's full path from its directory and name. */
@@ -487,7 +506,7 @@ async function openTileMenu(event, item) {
       label: t('移到回收站…'),
       danger: true,
       disabled: recycled || Boolean(refusal),
-      sub: recycled ? t('已移到回收站') : refusal,
+      sub: recycled ? recycledWords(item.path) : refusal,
       action: () => askRecycle({ path: item.path, size: item.size }),
     },
   ]);
@@ -578,19 +597,26 @@ async function askRecycle(target) {
     confirm.disabled = true;
     cancel.disabled = true;
     try {
-      const moved = await tauri.core.invoke('move_to_recycle_bin', {
+      // What was confirmed goes back, so another item in its place is not moved.
+      const outcome = await tauri.core.invoke('move_to_recycle_bin', {
         path: preview.path,
+        isDir: preview.is_dir,
+        identity: preview.identity,
         sizeBytes: preview.size_bytes,
         modifiedMs: preview.modified_ms,
+        bytes: size == null ? null : size,
       });
       dialog.close();
-      if (moved) {
-        sp.recycled.add(preview.path);
+      if (outcome === 'moved') {
+        sp.recycled.set(preview.path, 'moved');
         showBanner('ok', t('已移到回收站：{name}', { name: preview.name }));
-        if (sp.page) renderSpace();
+      } else if (outcome === 'unclear') {
+        sp.recycled.set(preview.path, 'gone');
+        showBanner('error', t('{name} 已经不在原处了，但没能确认它进了回收站。请到回收站里看一下。', { name: preview.name }));
       } else {
         showBanner('ok', t('没有删除 {name}。', { name: preview.name }));
       }
+      if (sp.page) renderSpace();
     } catch (err) {
       $('recycle-error').hidden = false;
       $('recycle-error').textContent = String(err);

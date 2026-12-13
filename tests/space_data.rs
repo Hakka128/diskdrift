@@ -211,3 +211,51 @@ fn deleting_a_snapshot_takes_its_files_and_keeps_shared_paths() {
     assert_eq!(series.len(), 1);
     assert_eq!(series[0].space.free, 50);
 }
+
+#[test]
+fn a_snapshot_with_only_empty_files_still_counts_as_recording_files() {
+    let td = TempDir::new().unwrap();
+    let mut storage = Storage::init(td.path()).unwrap();
+    let snapshot = |created_at_ms: i64| NewSnapshot {
+        created_at_ms,
+        root_path: "R".into(),
+        total_size: 0,
+        file_count: 3,
+        dir_count: 0,
+        scan_duration_ms: 1,
+        skipped_count: 0,
+        entries: vec![EntryToWrite {
+            path: "R".into(),
+            size: 0,
+            file_count: 3,
+            dir_count: 0,
+        }],
+    };
+    // As written before schema v4: no method, no volume, no files.
+    let old = storage.save_snapshot(&snapshot(1_000)).unwrap();
+    assert!(!storage.snapshot_recorded_files(old).unwrap());
+    // Taken now: three empty files, so no largest file, but it looked.
+    let scanned = storage
+        .save_snapshot_with(
+            &snapshot(2_000),
+            &SnapshotExtras {
+                scan_method: Some("walk".into()),
+                ..SnapshotExtras::default()
+            },
+        )
+        .unwrap();
+    assert!(storage.largest_files(scanned, "R", 10).unwrap().is_empty());
+    assert!(storage.snapshot_recorded_files(scanned).unwrap());
+    // Taken by 0.3.x on Windows: volume figures, no method.
+    let v4 = storage
+        .save_snapshot_with(
+            &snapshot(3_000),
+            &SnapshotExtras {
+                volume: Some(VolumeSpace { total: 100, free: 50 }),
+                ..SnapshotExtras::default()
+            },
+        )
+        .unwrap();
+    assert!(storage.snapshot_recorded_files(v4).unwrap());
+    assert!(!storage.snapshot_recorded_files(999).unwrap(), "no such snapshot");
+}
