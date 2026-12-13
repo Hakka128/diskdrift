@@ -13,6 +13,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   PowerShell cannot open; the 0.5.0 zip was repackaged from the same
   program before that release was published.
 
+### Documentation
+
+- README: an animated demo of the desktop app (sample data) replaces the
+  overview screenshot, and the download table no longer says the app is in
+  Simplified Chinese only: it is in English too, since 0.4.0.
+
 ## [0.5.0] — 2026-12-13
 
 Updates from inside the desktop app. No schema change: 0.4.x and 0.5.0 share
