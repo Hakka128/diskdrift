@@ -138,3 +138,69 @@ fn names_differing_only_in_case_within_one_snapshot_stay_apart() {
         .collect();
     assert_eq!(foo, vec![20, 20], "exact spelling wins");
 }
+
+/// Audit 06: a name with non-ASCII letters renamed only in case (`Été` →
+/// `été`) is one folder too; SQLite's NOCASE folds ASCII only.
+#[test]
+fn a_non_ascii_name_renamed_only_in_case_keeps_its_history() {
+    let td = TempDir::new().unwrap();
+    let mut storage = Storage::init(td.path()).unwrap();
+    let first = save(&mut storage, 1_000, &[("R", 100), ("R\\Été", 100)]);
+    let second = save(&mut storage, 2_000, &[("R", 100), ("R\\été", 100)]);
+    for spelling in ["R\\été", "R\\Été", "R\\ÉTÉ"] {
+        let sizes: Vec<u64> = storage
+            .get_history_series("R", spelling, 10)
+            .unwrap()
+            .iter()
+            .map(|point| point.2)
+            .collect();
+        assert_eq!(sizes, vec![100, 100], "history of {spelling}");
+    }
+    let found = storage.get_entry_case_insensitive(first, "R\\été").unwrap();
+    assert_eq!(found.map(|e| e.size), Some(100));
+    let b = storage.get_snapshot(first).unwrap().unwrap();
+    let a = storage.get_snapshot(second).unwrap().unwrap();
+    let d = diff::compute(&storage, &b, &a, "R").unwrap();
+    assert_eq!(d.total_delta, 0);
+    assert!(d.grew.is_empty() && d.shrank.is_empty(), "{d:?}");
+    // Other names stay apart: `Etude` is not `Été`.
+    let other = storage
+        .get_entry_case_insensitive(first, "R\\Etude")
+        .unwrap();
+    assert!(other.is_none());
+}
+
+/// Audit 06: the root itself renamed only in case keeps one history, under
+/// the spelling it was first stored with.
+#[test]
+fn a_root_renamed_only_in_case_keeps_one_history() {
+    let td = TempDir::new().unwrap();
+    let parent = td.path().join("parent");
+    let data = td.path().join("data");
+    fs::create_dir_all(parent.join("Shared")).unwrap();
+    fs::write(parent.join("Shared").join("a.bin"), vec![1u8; 100]).unwrap();
+    let data_s = data.to_str().unwrap();
+    run_json(&[
+        "--data-dir",
+        data_s,
+        "snapshot",
+        parent.join("Shared").to_str().unwrap(),
+        "--json",
+    ]);
+    fs::rename(parent.join("Shared"), parent.join("shared")).unwrap();
+    fs::write(parent.join("shared").join("b.bin"), vec![1u8; 1]).unwrap();
+    run_json(&[
+        "--data-dir",
+        data_s,
+        "snapshot",
+        parent.join("shared").to_str().unwrap(),
+        "--json",
+    ]);
+
+    let storage = Storage::open(&data).unwrap();
+    let roots = storage.root_paths().unwrap();
+    assert_eq!(roots.len(), 1, "{roots:?}");
+    assert!(roots[0].ends_with("Shared"), "{roots:?}");
+    let d = run_json(&["--data-dir", data_s, "diff", "--json"]);
+    assert_eq!(d["delta_bytes"], 1, "{d}");
+}

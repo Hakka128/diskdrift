@@ -58,6 +58,32 @@ impl SnapshotService {
         Ok(Self { data_dir, storage })
     }
 
+    /// The spelling a root already has in the database when `root` is that
+    /// same folder renamed only in letter case (Windows folders are
+    /// case-insensitive): the old spelling must still lead to this very
+    /// folder. Its history then goes on under one name. Two folders that
+    /// really differ only in case (a case-sensitive folder) stay apart: the
+    /// old spelling then leads to itself, or nowhere.
+    fn root_as_stored(&self, root: PathBuf) -> Result<PathBuf> {
+        if !cfg!(windows) {
+            return Ok(root);
+        }
+        let text = root.to_string_lossy();
+        let lower = text.to_lowercase();
+        for known in self.storage.root_paths()? {
+            if known == text || known.to_lowercase() != lower {
+                continue;
+            }
+            let same_folder = std::fs::canonicalize(&known)
+                .map(normalize_abs)
+                .is_ok_and(|canon| canon == root);
+            if same_folder {
+                return Ok(PathBuf::from(known));
+            }
+        }
+        Ok(root)
+    }
+
     /// Resolve a user-supplied root to a normalized absolute path:
     /// joins the cwd for relative paths, then canonicalizes (the root's own
     /// symlink is followed exactly once so snapshot keys stay stable).
@@ -127,6 +153,7 @@ impl SnapshotService {
         scan: impl FnOnce(&ScanOptions) -> std::io::Result<ScanResult>,
     ) -> Result<SnapshotOutcome> {
         let root = Self::resolve_root(raw_root)?;
+        let root = self.root_as_stored(root)?;
         self.check_root_not_in_data_dir(&root)?;
 
         // If the data dir lies inside the scan root, exclude its subtree so a

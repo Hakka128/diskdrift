@@ -12,7 +12,7 @@ use std::path::Path;
 
 use diskdrift::error::Result;
 use diskdrift::forecast;
-use diskdrift::pathutil::is_under;
+use diskdrift::pathutil::{is_under, paths_equal};
 use diskdrift::storage::models::SnapshotRecord;
 use diskdrift::storage::Storage;
 use diskdrift::volume::{drive_of, Volume, VolumeKind};
@@ -172,11 +172,17 @@ pub fn build(
         drive.whole_drive_tracked = on_drive
             .iter()
             .any(|r| r.root.trim_end_matches(['\\', '/']).len() == 2);
+        // Counted once: a root inside another is in the outer one's size, and
+        // two spellings of one folder (renamed only in case, on Windows) are
+        // the same folder: the more recent one counts.
         drive.tracked_bytes = on_drive
             .iter()
             .filter(|r| {
                 !on_drive.iter().any(|other| {
-                    other.root != r.root && is_under(Path::new(&r.root), Path::new(&other.root))
+                    other.root != r.root
+                        && is_under(Path::new(&r.root), Path::new(&other.root))
+                        && (!paths_equal(Path::new(&r.root), Path::new(&other.root))
+                            || (other.latest_ms, &other.root) > (r.latest_ms, &r.root))
                 })
             })
             .map(|r| r.size)
@@ -466,6 +472,21 @@ mod tests {
             change(&[(9, 100, "walk"), (8, 90, "index"), (0, 83, "index")]),
             Some(-i128::from(7 * GB))
         );
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn two_spellings_of_one_root_are_counted_once() {
+        // Audit 06: stored before the root's spelling was kept on renames.
+        let data = TempDir::new().unwrap();
+        let mut storage = Storage::init(data.path()).unwrap();
+        let space = Some((900, 500));
+        save(&mut storage, r"Q:\Archive", NOW - DAY_MS, 100, space);
+        save(&mut storage, r"Q:\archive", NOW, 101, space);
+        save(&mut storage, r"Q:\archive\inner", NOW, 40, space);
+        drop(storage);
+        let page = build(data.path(), &[volume("Q:\\", None, 900, 500)], 30, NOW).unwrap();
+        assert_eq!(page.drives[0].tracked_bytes, 101);
     }
 
     #[test]
