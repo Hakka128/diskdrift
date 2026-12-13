@@ -12,10 +12,13 @@ use diskdrift::storage::Storage;
 use tempfile::TempDir;
 
 struct Harness {
-    _td: TempDir,
     root: PathBuf,
     data_dir: PathBuf,
     service: SnapshotService,
+    // Last on purpose: fields drop in declaration order, and on Windows the
+    // folder cannot be removed while the service still holds the database
+    // open; dropped first, it was left behind in the temp folder.
+    _td: TempDir,
 }
 
 /// Strip the Windows `\\?\` prefix the same way the service does.

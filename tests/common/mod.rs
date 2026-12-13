@@ -13,10 +13,13 @@ use diskdrift::storage::Storage;
 use tempfile::TempDir;
 
 pub struct Harness {
-    pub _td: TempDir,
     pub root: PathBuf,
     pub data_dir: PathBuf,
     pub service: SnapshotService,
+    // Last on purpose: fields drop in declaration order, and on Windows the
+    // folder cannot be removed while the service still holds the database
+    // open; dropped first, it was left behind in the temp folder.
+    pub _td: TempDir,
 }
 
 pub fn new_harness() -> Harness {
