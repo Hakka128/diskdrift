@@ -349,11 +349,15 @@ runs as a portability/compatibility check.
 - **v0.3.0**: the desktop app's drives page (free-space trend and "full in N
   days") and space usage page (a change-tinted treemap and the largest
   files); snapshots record volume space and the largest files.
-- **v0.4.0 (this release)**: scans read the NTFS volume index (seconds for a
+- **v0.4.0**: scans read the NTFS volume index (seconds for a
   whole drive), including the desktop app's fast scans after one permission;
   the space page drills down in place and can move things to the Recycle
   Bin; English and a dark theme; a first run of one page per step; removing
   a tracked folder.
+- **v0.4.1 (this release)**: fixes from an external code audit (the Recycle
+  Bin moves only what was confirmed and only into the Recycle Bin, stale
+  clean-up plans, fast-scan leftovers, comparisons across scan methods,
+  case-only renames).
 - Next: notifications when something grows fast or a drive is nearly full;
   automatic, opt-in snapshot retention; opt-in file-level attribution for small directories; more `--since`
   units; scheduled retention (explicit, user-approved); Windows
