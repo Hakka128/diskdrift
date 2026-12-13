@@ -373,3 +373,57 @@ fn prune_json_preview_and_applied() {
     assert_eq!(v["policy"]["recent_days"], 7);
     assert_eq!(v["roots"][0]["root"], "R");
 }
+
+/// A plan made before other writes deletes nothing it did not mean: here
+/// root A's old snapshot was planned for removal, then A was removed and B's
+/// new snapshots took the freed numbers. (Audit 03.)
+#[test]
+fn a_stale_plan_never_deletes_another_roots_new_snapshots() {
+    let td = TempDir::new().unwrap();
+    let mut storage = Storage::init(td.path()).unwrap();
+    mk_snapshot(&mut storage, "Other", NOW - 2 * day_ms(), None);
+    let old = mk_snapshot(&mut storage, "A", NOW - 400 * day_ms(), None);
+    let last = mk_snapshot(&mut storage, "A", NOW - day_ms(), None);
+    let plan = plan_for(&storage, RetentionPolicy::default());
+    assert_eq!(plan.remove_ids(), vec![old]);
+
+    // Meanwhile: A is removed whole, and B takes snapshots.
+    storage.delete_snapshots(&[old, last]).unwrap();
+    let b1 = mk_snapshot(&mut storage, "B", NOW - 2 * day_ms(), None);
+    let b2 = mk_snapshot(&mut storage, "B", NOW - day_ms(), None);
+    assert!(
+        b1 == old || b2 == old || b1 == last,
+        "ids were reused: {b1} {b2}"
+    );
+    assert!(plan_for(&storage, RetentionPolicy::default())
+        .remove_ids()
+        .is_empty());
+
+    let before = storage.list_snapshots().unwrap();
+    let err = PruneExecutor::apply(&mut storage, &plan).unwrap_err();
+    assert!(err.to_string().contains("no longer"), "{err}");
+    assert_eq!(storage.list_snapshots().unwrap(), before, "nothing deleted");
+}
+
+/// A plan stays good while what it removes is unchanged, even when other
+/// snapshots were taken since; ids already gone are skipped.
+#[test]
+fn a_plan_still_applies_after_unrelated_writes() {
+    let td = TempDir::new().unwrap();
+    let mut storage = Storage::init(td.path()).unwrap();
+    let old = mk_snapshot(&mut storage, "R", NOW - 400 * day_ms(), None);
+    mk_snapshot(&mut storage, "R", NOW - day_ms(), None);
+    let plan = plan_for(&storage, RetentionPolicy::default());
+    mk_snapshot(&mut storage, "Other", NOW - day_ms(), None);
+    let summary = PruneExecutor::apply(&mut storage, &plan).unwrap();
+    assert_eq!(summary.snapshots_removed, 1);
+    assert!(storage.get_snapshot(old).unwrap().is_none());
+    // Applying it again: its snapshot is gone, nothing else is touched.
+    assert_eq!(
+        PruneExecutor::apply(&mut storage, &plan)
+            .unwrap()
+            .snapshots_removed,
+        0
+    );
+    assert_eq!(storage.count_snapshots().unwrap(), 2);
+}

@@ -233,26 +233,42 @@ pub fn root_removal(data_dir: &Path, root: &str) -> Result<Option<RootRemoval>> 
 }
 
 /// Delete every snapshot of `root`, provided they are exactly `previewed`
-/// and another root stays tracked.
+/// and another root stays tracked: checked inside the deleting transaction,
+/// so nothing written in between can be caught.
 pub fn remove_root(data_dir: &Path, root: &str, previewed: &[i64]) -> Result<RemoveRoot> {
-    let Some(removal) = root_removal(data_dir, root)? else {
+    let Some(mut storage) = Storage::open_if_exists(data_dir)? else {
         return Ok(RemoveRoot::Stale);
     };
     let mut previewed = previewed.to_vec();
     previewed.sort_unstable();
     previewed.dedup();
-    if removal.snapshot_ids != previewed {
-        return Ok(RemoveRoot::Stale);
+    let verdict = std::cell::Cell::new(None);
+    let result = storage.delete_snapshots_checked(&previewed, |current| {
+        let ids: Vec<i64> = current
+            .iter()
+            .filter(|s| s.root_path == root)
+            .map(|s| s.id)
+            .collect();
+        let refusal = if ids.is_empty() || ids != previewed {
+            Some(RemoveRoot::Stale)
+        } else if current.iter().all(|s| s.root_path == root) {
+            Some(RemoveRoot::OnlyRoot)
+        } else {
+            None
+        };
+        match refusal {
+            Some(refusal) => {
+                verdict.set(Some(refusal));
+                Err(DiskDriftError::Cancelled)
+            }
+            None => Ok(()),
+        }
+    });
+    match (result, verdict.take()) {
+        (_, Some(refusal)) => Ok(refusal),
+        (Ok(removed), None) => Ok(RemoveRoot::Removed(removed)),
+        (Err(e), None) => Err(e),
     }
-    if removal.only_root {
-        return Ok(RemoveRoot::OnlyRoot);
-    }
-    let Some(mut storage) = Storage::open_if_exists(data_dir)? else {
-        return Err(DiskDriftError::NotInitialized);
-    };
-    Ok(RemoveRoot::Removed(
-        storage.delete_snapshots(&removal.snapshot_ids)?,
-    ))
 }
 
 pub fn compact(data_dir: &Path) -> Result<Compacted> {

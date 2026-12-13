@@ -240,10 +240,14 @@ pub struct PruneSummary {
     pub snapshots_removed: i64,
 }
 
-/// The only component allowed to mutate the database for pruning. Re-checks:
-/// never removes a root's latest snapshot, never removes a single-snapshot
-/// root, and each root's newest snapshot survives — then executes one
-/// transaction so a mid-way failure rolls back (entries cascade via FK).
+/// The only component allowed to mutate the database for pruning. Inside the
+/// one write transaction that deletes, it re-checks the plan against the
+/// snapshots as they are then: never a root's latest snapshot (which covers
+/// single-snapshot roots), and every snapshot it deletes must still be of
+/// the root the plan named and still be one the policy removes now. A plan
+/// made before other writes (snapshots removed, taken, renumbered) so
+/// deletes nothing it did not mean; ids already gone are skipped. A failure
+/// part-way rolls back (entries cascade via FK).
 pub struct PruneExecutor;
 
 impl PruneExecutor {
@@ -254,33 +258,42 @@ impl PruneExecutor {
                 snapshots_removed: 0,
             });
         }
+        let removed =
+            storage.delete_snapshots_checked(&ids, |current| Self::still_valid(plan, current))?;
+        Ok(PruneSummary {
+            snapshots_removed: removed,
+        })
+    }
 
-        // Safety net (defence in depth; the planner already guarantees this):
-        // no root's latest snapshot may be in the removal set. That also covers
-        // single-snapshot roots (their only snapshot IS the latest).
-        let all = storage.list_snapshots()?;
-        let mut latest_id_by_root: BTreeMap<String, i64> = BTreeMap::new();
-        for s in &all {
-            let entry = latest_id_by_root.entry(s.root_path.clone()).or_insert(s.id);
+    fn still_valid(plan: &PrunePlan, current: &[SnapshotRecord]) -> Result<()> {
+        let mut latest_id_by_root: BTreeMap<&str, i64> = BTreeMap::new();
+        for s in current {
+            let entry = latest_id_by_root.entry(&s.root_path).or_insert(s.id);
             if s.id > *entry {
                 *entry = s.id;
             }
         }
-        let remove_set: std::collections::HashSet<i64> = ids.iter().copied().collect();
-        for (root, latest_id) in &latest_id_by_root {
-            if remove_set.contains(latest_id) {
-                return Err(DiskDriftError::PruneSafety(format!(
-                    "refusing to delete the latest snapshot of root `{root}`"
-                )));
+        let fresh = build_plan(&plan.policy, current, plan.generated_at_ms)?;
+        let removed_now: std::collections::HashSet<i64> = fresh.remove_ids().into_iter().collect();
+        for root_plan in &plan.roots {
+            for id in &root_plan.remove {
+                let Some(snapshot) = current.iter().find(|s| s.id == *id) else {
+                    continue; // already gone
+                };
+                if latest_id_by_root.get(snapshot.root_path.as_str()) == Some(id) {
+                    return Err(DiskDriftError::PruneSafety(format!(
+                        "refusing to delete the latest snapshot of root `{}`",
+                        snapshot.root_path
+                    )));
+                }
+                if snapshot.root_path != root_plan.root || !removed_now.contains(id) {
+                    return Err(DiskDriftError::PruneSafety(format!(
+                        "snapshot #{id} is no longer what this clean-up was planned for; \
+                         nothing was deleted, plan the clean-up again"
+                    )));
+                }
             }
         }
-
-        let before = storage.count_snapshots()?;
-        let removed = storage.delete_snapshots(&ids)?;
-        let after = storage.count_snapshots()?;
-        debug_assert_eq!(before - removed, after);
-        Ok(PruneSummary {
-            snapshots_removed: removed,
-        })
+        Ok(())
     }
 }

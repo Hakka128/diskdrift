@@ -251,11 +251,17 @@ fn a_snapshot_with_only_empty_files_still_counts_as_recording_files() {
         .save_snapshot_with(
             &snapshot(3_000),
             &SnapshotExtras {
-                volume: Some(VolumeSpace { total: 100, free: 50 }),
+                volume: Some(VolumeSpace {
+                    total: 100,
+                    free: 50,
+                }),
                 ..SnapshotExtras::default()
             },
         )
         .unwrap();
     assert!(storage.snapshot_recorded_files(v4).unwrap());
-    assert!(!storage.snapshot_recorded_files(999).unwrap(), "no such snapshot");
+    assert!(
+        !storage.snapshot_recorded_files(999).unwrap(),
+        "no such snapshot"
+    );
 }
