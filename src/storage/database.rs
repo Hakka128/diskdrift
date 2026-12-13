@@ -586,12 +586,35 @@ impl Storage {
     /// snapshot uses. Single transaction: any failure rolls back. Used by
     /// `diskdrift prune --apply`.
     pub fn delete_snapshots(&mut self, ids: &[i64]) -> Result<i64> {
+        self.delete_snapshots_checked(ids, |_| Ok(()))
+    }
+
+    /// Like [`Self::delete_snapshots`], but first hands `still_valid` the
+    /// snapshots as they are inside the same write transaction; when it
+    /// returns an error, nothing is deleted. A decision made on an earlier
+    /// read (a clean-up plan, a confirmation) is so checked against the very
+    /// data it changes, with no other writer in between.
+    pub fn delete_snapshots_checked(
+        &mut self,
+        ids: &[i64],
+        still_valid: impl FnOnce(&[SnapshotRecord]) -> Result<()>,
+    ) -> Result<i64> {
         if ids.is_empty() {
             return Ok(0);
         }
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current = {
+            let sql = format!(
+                "SELECT {} FROM snapshots ORDER BY id ASC",
+                snapshot_column_list()
+            );
+            let mut stmt = tx.prepare(&sql)?;
+            let rows = stmt.query_map([], SnapshotRecord::from_row)?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        still_valid(&current)?;
         let mut deleted: i64 = 0;
         for id in ids {
             deleted += tx.execute("DELETE FROM snapshots WHERE id = ?1", [*id])? as i64;
