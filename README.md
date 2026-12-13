@@ -21,7 +21,7 @@ For Windows, from the [latest release](https://github.com/Hakka128/diskdrift/rel
 
 | | File | |
 |---|---|---|
-| **Desktop app** | `DiskDrift_<version>_x64-setup.exe` | Installs for the current user, no administrator rights. Interface in Simplified Chinese. |
+| **Desktop app** | `DiskDrift_<version>_x64-setup.exe` | Installs for the current user, no administrator rights. Interface in English or Simplified Chinese. |
 | **Command-line tool** | `diskdrift-v<version>-x86_64-pc-windows-msvc.zip` | A single `diskdrift.exe` to run from a terminal. |
 
 Both use the same local database, so snapshots taken with one show up in the
@@ -29,9 +29,10 @@ other. The installer is not code-signed: if Windows SmartScreen warns, choose
 "More info", then "Run anyway". Details: [Desktop app](#desktop-app),
 [Installation](#installation).
 
-The desktop app's overview, here with sample data:
+The desktop app, here with sample data: what grew in the last 7 days, which
+folder it was, and what inside it takes the space.
 
-![DiskDrift desktop app: what grew and shrank in C:\Users\you over the last 7 days, with a bar per snapshot and tables of the directories that grew and shrank](docs/images/desktop-overview.png)
+![DiskDrift desktop app with sample data: the overview shows C:\Users\you up 28.7 GB in 7 days with AppData up 18.4 GB; AppData opens in the drill-down with a bar per snapshot; then the Space page's treemap goes into AppData and Local, where Docker takes up 50% after growing 14.2 GB](docs/images/desktop-demo.gif)
 
 ## Why DiskDrift?
 
