@@ -99,7 +99,16 @@ jobs:
           set -euo pipefail
           NAME="diskdrift-v${LABEL}-${{ matrix.target }}"
           if [ "${{ matrix.ext }}" = "zip" ]; then
-            (cd stage && tar -a -cf "../${NAME}.zip" diskdrift.exe)
+            # Windows' own tar (bsdtar) writes a zip for a .zip name; the
+            # `tar` on this shell's PATH is Git's GNU tar, which writes a tar
+            # whatever the name (every release up to 0.5.0 shipped one).
+            (cd stage && /c/Windows/System32/tar.exe -a -cf "../${NAME}.zip" diskdrift.exe)
+            # Check it really is a zip, and that what it holds runs.
+            [ "$(head -c 2 "${NAME}.zip")" = "PK" ] || { echo "::error::${NAME}.zip is not a zip archive"; exit 1; }
+            rm -rf zipcheck && mkdir zipcheck
+            (cd zipcheck && /c/Windows/System32/tar.exe -xf "../${NAME}.zip")
+            ./zipcheck/diskdrift.exe --version
+            rm -rf zipcheck
           else
             (cd stage && tar -czf "../${NAME}.tar.gz" diskdrift)
           fi
