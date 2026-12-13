@@ -12,10 +12,46 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   not), 概览 says there is nothing to compare yet and that the next snapshot
   brings the changes (it showed only the size), and 目录下钻 no longer says
   the root has a single snapshot.
-- Desktop app: the 快照 page's change since the previous snapshot and the
-  磁盘 page's 7-day change no longer compare snapshots read different ways
-  (a fast-scan snapshot against a walked one), which mixed the difference
-  in counting into the change.
+- Desktop app: changes compare snapshots read the same way (walk or fast
+  scan), as the totals already did: the overview's per-snapshot chart, the
+  快照 page's change since the previous snapshot (now against the previous
+  one read the same way) and the 磁盘 page's 7-day change. A hand-picked
+  pair read different ways is still compared, and its caption says so.
+- Desktop app, Recycle Bin (from an external code audit):
+  - an item is moved only if it is still the one confirmed: another file or
+    directory in its place, a file now a directory, or a changed file is
+    refused (type and identity are checked, directories too);
+  - refused as well: a folder holding another tracked directory, anything
+    inside DiskDrift's data folder, and a path reached through a link;
+  - and anything the drive's Recycle Bin would not take (no Recycle Bin on
+    the drive, set to delete at once, or too big), so nothing is deleted for
+    good; "moved" is reported only when the Recycle Bin got the item,
+    otherwise the page says it could not be confirmed;
+  - a file restored from the Recycle Bin gets its actions back once a newer
+    snapshot shows it.
+- Desktop app, 空间占用: a directory whose files are all too small for the
+  recorded largest files says so instead of "no files", and a snapshot of
+  only empty files no longer reads as taken before the update.
+- Desktop app: a fast scan cancelled or timed out leaves no volume index
+  behind: what the helper writes after the app stopped waiting is removed,
+  and leftovers older than 15 minutes are cleared before the next request.
+- Clean-up (CLI and desktop): a plan is checked inside the transaction that
+  deletes, so a plan made before other writes cannot delete another root's
+  newer snapshot (SQLite may reuse a deleted snapshot's number); it deletes
+  nothing and says to plan again. Removing a tracked folder checks the same
+  way.
+- Windows: a folder renamed only in letter case keeps one history, also when
+  the name has non-ASCII letters (`Été` → `été`), and a tracked root renamed
+  only in case keeps its first spelling (two folders really differing in
+  case stay apart). The 磁盘 page counts two stored spellings of one root
+  once.
+
+### Changed
+
+- Updated `serde` to 1.0.230 and `pin-project-lite` to 0.2.19 (the locked
+  versions were yanked) and `rustix` to 1.1.6 (a soundness advisory).
+- SECURITY.md lists 0.4.x as supported; the privacy notes describe the
+  largest-file records and the fast-scan index files.
 
 ## [0.4.0] — 2026-12-12
 
