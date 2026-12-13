@@ -48,5 +48,8 @@ release as soon as it is safe to do so.
 
 ## Safe by design
 
-DiskDrift is local-first: no networking, no telemetry, no cloud, no automatic
-data deletion. It reads filenames and sizes, never file contents.
+DiskDrift is local-first: no telemetry, no cloud, no automatic data deletion.
+It reads filenames and sizes, never file contents. Its only network access is
+the desktop app's update check, off until the user allows it; an update is
+installed only if its signature matches the public key built into the app,
+whose private half is kept outside the repository.

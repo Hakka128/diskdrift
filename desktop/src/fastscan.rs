@@ -53,6 +53,19 @@ const INSTALLED_NAME: &str = "DiskDrift Fast Scan";
 const DEVELOPMENT_NAME: &str = "DiskDrift Fast Scan (development build)";
 const HELPER_FILE: &str = "diskdrift-fast-scan.exe";
 const VERSION_FILE: &str = "version.txt";
+
+/// What the installed helper speaks: the request and answer files it
+/// reads and writes. Raised only when that changes, so updating the app
+/// does not ask for administrator rights again each time.
+const HELPER_PROTOCOL: &str = "protocol 1";
+
+/// Whether the version file of an installed helper speaks this app's
+/// protocol. Helpers set up by 0.4.x wrote the app version there; they
+/// speak protocol 1.
+fn speaks_our_protocol(version_file: &str) -> bool {
+    let written = version_file.trim();
+    written == HELPER_PROTOCOL || written.starts_with("0.4.")
+}
 const TASK_FILE: &str = "task.xml";
 const INDEX_DIR: &str = "index";
 const REQUEST_DIR: &str = "fast-scan";
@@ -780,7 +793,7 @@ mod imp {
             return Setup::Missing;
         }
         match fs::read_to_string(dir.join(VERSION_FILE)) {
-            Ok(version) if version.trim() == env!("CARGO_PKG_VERSION") => Setup::Ready,
+            Ok(version) if speaks_our_protocol(&version) => Setup::Ready,
             _ => Setup::Outdated,
         }
     }
@@ -837,7 +850,7 @@ mod imp {
         let copied = fs::create_dir_all(&dir)
             .and_then(|()| std::env::current_exe())
             .and_then(|program| fs::copy(program, &helper))
-            .and_then(|_| fs::write(dir.join(VERSION_FILE), env!("CARGO_PKG_VERSION")));
+            .and_then(|_| fs::write(dir.join(VERSION_FILE), HELPER_PROTOCOL));
         if copied.is_err() {
             return FAILED_COPY;
         }
@@ -1152,6 +1165,16 @@ mod tests {
         assert!(hooks.contains(&format!("$PROGRAMFILES64\\{INSTALLED_NAME}\\")));
         assert!(hooks.contains(REMOVE_ARGUMENT));
         assert_ne!(DEVELOPMENT_NAME, INSTALLED_NAME);
+    }
+
+    #[test]
+    fn a_helper_counts_as_current_by_its_protocol_not_the_app_version() {
+        assert!(speaks_our_protocol("protocol 1\n"));
+        assert!(speaks_our_protocol("0.4.0"), "set up by 0.4.0");
+        assert!(speaks_our_protocol("0.4.1\r\n"), "set up by 0.4.1");
+        assert!(!speaks_our_protocol("protocol 0"));
+        assert!(!speaks_our_protocol("0.3.9"));
+        assert!(!speaks_our_protocol(""));
     }
 
     #[test]

@@ -23,6 +23,7 @@ mod snap_layout;
 mod snapshots;
 mod space;
 mod tray;
+mod update;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -514,12 +515,36 @@ fn system_opener() -> &'static str {
 const PROJECT_PAGE: &str = "https://github.com/Hakka128/diskdrift";
 
 /// Open the project's GitHub page in the default browser. The address is
-/// fixed here, so the page cannot ask for any other one; the app itself
-/// still makes no network request.
+/// fixed here, so the page cannot ask for any other one; the browser loads
+/// it, not the app.
 #[tauri::command]
 fn open_project_page() -> Result<(), String> {
     std::process::Command::new(system_opener())
         .arg(PROJECT_PAGE)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| {
+            tr!(
+                format!("打不开浏览器：{e}"),
+                format!("Could not open the browser: {e}")
+            )
+        })
+}
+
+/// Open the release page of `version` in the browser. Only a version number
+/// is taken: the address is built here, under the project page.
+#[tauri::command]
+fn open_release_page(version: String) -> Result<(), String> {
+    let plain = !version.is_empty()
+        && version.len() <= 32
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+    if !plain {
+        return Err(format!("not a version: {version}"));
+    }
+    std::process::Command::new(system_opener())
+        .arg(format!("{PROJECT_PAGE}/releases/tag/v{version}"))
         .spawn()
         .map(|_| ())
         .map_err(|e| {
@@ -850,6 +875,53 @@ async fn set_up_fast_scan() -> Result<fastscan::FastScanState, String> {
     }
 }
 
+/// What the page needs about updates (no network).
+#[tauri::command]
+fn update_state(app: AppHandle) -> Result<update::UpdateState, String> {
+    let dir = data_dir().map_err(|e| messages::describe(&e))?;
+    Ok(update::state(&app, &dir))
+}
+
+/// Check for a new version: `manual` from the settings' button; otherwise
+/// only when an automatic check is allowed and due (at most once a day).
+#[tauri::command]
+async fn check_for_update(app: AppHandle, manual: bool) -> Result<update::UpdateState, String> {
+    let dir = data_dir().map_err(|e| messages::describe(&e))?;
+    update::check(&app, &dir, manual).await
+}
+
+/// The guide's answer, or the settings' switch.
+#[tauri::command]
+fn set_update_check(app: AppHandle, enabled: bool) -> Result<update::UpdateState, String> {
+    let dir = data_dir().map_err(|e| messages::describe(&e))?;
+    let mut settings = settings::load(&dir);
+    settings.update_check = Some(enabled);
+    settings::save(&dir, &settings).map_err(|e| save_failed(&e))?;
+    Ok(update::state(&app, &dir))
+}
+
+/// Download the new version and verify it; progress as (bytes, total).
+#[tauri::command]
+async fn download_update(
+    app: AppHandle,
+    on_progress: Channel<(u64, Option<u64>)>,
+) -> Result<(), String> {
+    update::download(&app, on_progress).await
+}
+
+#[tauri::command]
+fn cancel_update_download(app: AppHandle) {
+    update::cancel_download(&app);
+}
+
+/// Install the downloaded version: the app quits and comes back updated.
+/// Not while a snapshot, a clean-up or a compaction runs.
+#[tauri::command]
+fn install_update(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let _writing = Writing::begin(&state)?;
+    update::install(&app)
+}
+
 /// The look and the language of the app, as the page needs them.
 #[derive(Debug, Serialize)]
 struct Appearance {
@@ -1025,12 +1097,14 @@ fn main() {
             },
         ))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![TRAY_ARGUMENT]),
         ))
         .manage(AppState::default())
         .manage(tray::TrayMenu::default())
+        .manage(update::Updates::default())
         .setup(move |app| {
             let settings = data_dir()
                 .map(|dir| settings::load(&dir))
@@ -1096,6 +1170,13 @@ fn main() {
             mark_guide_seen,
             appearance,
             set_appearance,
+            update_state,
+            check_for_update,
+            set_update_check,
+            download_update,
+            cancel_update_download,
+            install_update,
+            open_release_page,
             set_maximize_button_area
         ])
         .run(tauri::generate_context!())

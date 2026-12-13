@@ -824,7 +824,8 @@ button:not(:disabled) { cursor: pointer; }
 .btn-small { min-height: 36px; padding: 0 14px; border-radius: 8px; font-size: 13.5px; }
 
 /* Fast scans not set up: a bar floating at the bottom of the page. */
-.fast-hint {
+/* The floating bars at the bottom of the app: a new version, fast scans. */
+.float-bars {
   position: fixed;
   bottom: 24px;
   left: calc(220px + 36px);
@@ -832,6 +833,13 @@ button:not(:disabled) { cursor: pointer; }
   z-index: 20;
   max-width: 720px;
   margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  pointer-events: none;
+}
+.float-bars > * { pointer-events: auto; }
+.fast-hint, .float-bar {
   padding: 8px 8px 8px 14px;
   display: flex;
   align-items: center;
@@ -842,7 +850,25 @@ button:not(:disabled) { cursor: pointer; }
   color: var(--ink-2);
   box-shadow: 0 12px 32px var(--shadow);
 }
-.fast-hint[data-state="refused"] { border-color: var(--grow-bar); color: var(--ink); }
+.fast-hint[data-state="refused"], .update-bar[data-state="failed"] { border-color: var(--grow-bar); color: var(--ink); }
+.update-bar .update-bar-done, .update-bar[data-state="ready"] .update-bar-up { display: none; }
+.update-bar[data-state="ready"] .update-bar-done { display: flex; }
+.update-bar-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.update-bar .banner-close { margin-left: 0; }
+.update-progress { display: flex; align-items: center; gap: 10px; }
+.update-track { flex: 1; min-width: 120px; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.update-fill { display: block; width: 0; height: 100%; background: var(--ink); transition: width 0.2s; }
+.update-amount { flex: none; font-size: 12.5px; color: var(--ink-3); }
+.update-notes { display: flex; flex-direction: column; gap: 8px; }
+.update-notes-head { font-size: 13px; font-weight: 600; color: var(--ink-3); }
+.update-notes ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; color: var(--ink-2); }
+.update-notes .link { align-self: flex-start; }
+.about-version { margin: 0; display: flex; align-items: baseline; gap: 10px; }
+.about-version .serif { font-size: 26px; font-weight: 600; }
+.about-version .num { font-size: 15px; color: var(--ink-2); }
+.st-updates { display: flex; flex-direction: column; gap: 10px; }
+.st-update-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.st-update-row .is-problem { color: var(--grow-text); }
 .fast-hint-icon {
   flex: none;
   width: 30px;

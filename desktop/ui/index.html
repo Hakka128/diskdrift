@@ -111,6 +111,23 @@
         </div>
       </section>
 
+      <section id="welcome-updates" class="onboard" hidden>
+        <div class="onboard-steps" data-step="updates"></div>
+        <span class="onboard-icon" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16.5V8M8.5 11.5L12 8l3.5 3.5"/></svg></span>
+        <h1 class="serif onboard-title">自动检查新版本？</h1>
+        <dl class="facts">
+          <dt>联网</dt><dd>只向 GitHub 查最新的版本号，不发送你的任何数据</dd>
+          <dt>多久一次</dt><dd>打开 DiskDrift 时，最多一天一次</dd>
+          <dt>你决定</dt><dd>有新版本只会提示，你点了才下载和安装</dd>
+        </dl>
+        <div class="onboard-actions">
+          <button type="button" id="welcome-updates-back" class="link onboard-back">上一步</button>
+          <span class="onboard-gap"></span>
+          <button type="button" id="welcome-updates-no" class="btn btn-outline btn-large">不用</button>
+          <button type="button" id="welcome-updates-yes" class="btn btn-primary btn-large">自动检查</button>
+        </div>
+      </section>
+
       <section id="welcome-done" class="onboard" hidden>
         <div class="onboard-steps" data-step="done"></div>
         <p class="done-strip"><span class="done-check" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span><span id="welcome-done-facts" class="num"></span></p>
@@ -155,7 +172,21 @@
 </nav>
 
 <div class="main-col">
-<!-- Fast scans not set up: a floating bar at the bottom, on each start. -->
+<!-- Floating bars at the bottom, stacked: a new version, and fast scans not
+     set up (on each start). -->
+<div class="float-bars">
+<div id="update-bar" class="float-bar update-bar" role="status" hidden>
+  <span class="fast-hint-icon" aria-hidden="true"><span class="update-bar-up"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16.5V8M8.5 11.5L12 8l3.5 3.5"/></svg></span><span class="update-bar-done"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span></span>
+  <span class="update-bar-body">
+    <span id="update-bar-text"></span>
+    <span id="update-bar-progress" class="update-progress" hidden><span class="update-track"><span id="update-bar-fill" class="update-fill"></span></span><span id="update-bar-amount" class="num update-amount"></span></span>
+  </span>
+  <button type="button" id="update-bar-main" class="btn btn-primary btn-small">查看更新</button>
+  <button type="button" id="update-bar-later" class="btn btn-outline btn-small" hidden>以后</button>
+  <button type="button" id="update-bar-close" class="banner-close" aria-label="关闭提示">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+  </button>
+</div>
 <div id="fast-hint" class="fast-hint" role="status" hidden>
   <span class="fast-hint-icon" aria-hidden="true"><span class="fast-hint-bolt"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3L5 13.5h6L10 21l8-10.5h-6z"/></svg></span><span class="fast-hint-check"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span></span>
   <span id="fast-hint-text" class="fast-hint-text"></span>
@@ -163,6 +194,7 @@
   <button type="button" id="fast-hint-close" class="banner-close" aria-label="关闭提示">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
   </button>
+</div>
 </div>
 
 <main class="main">
@@ -667,6 +699,15 @@
 
         <section class="panel">
           <h2 class="serif card-title">关于</h2>
+          <p class="about-version"><span class="serif">DiskDrift</span> <span id="st-version" class="num"></span></p>
+          <div id="st-updates" class="st-updates" hidden>
+            <label class="switch-row"><input type="checkbox" id="st-update-auto" class="switch"><span><span class="strong">自动检查新版本</span><span class="soft">，打开时最多一天一次</span></span></label>
+            <div class="st-update-row">
+              <button type="button" id="st-update-check" class="btn btn-outline">检查更新</button>
+              <span id="st-update-status" class="quiet" role="status"></span>
+              <button type="button" id="st-update-open" class="btn btn-primary btn-small" hidden>查看更新</button>
+            </div>
+          </div>
           <p class="panel-line">开发：<button type="button" id="st-developer" class="link" title="在浏览器里打开 github.com/Hakka128/diskdrift">Hakka</button> 与 Claude（AI）</p>
         </section>
       </div>
@@ -715,6 +756,27 @@
     <button type="button" id="remove-confirm" class="btn btn-danger">移除</button>
   </div>
 </dialog>
+<dialog id="update-dialog" class="modal" aria-labelledby="update-title">
+  <div class="modal-head">
+    <span class="modal-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16.5V8M8.5 11.5L12 8l3.5 3.5"/></svg></span>
+    <h2 id="update-title" class="serif modal-title"></h2>
+  </div>
+  <dl class="facts facts-small">
+    <dt>现在</dt><dd id="update-current" class="num"></dd>
+    <dt>大小</dt><dd id="update-size" class="num"></dd>
+    <dt>发布</dt><dd id="update-date"></dd>
+  </dl>
+  <div id="update-notes-block" class="update-notes">
+    <span class="update-notes-head">更新内容</span>
+    <ul id="update-notes"></ul>
+    <button type="button" id="update-release-page" class="link">在 GitHub 上看完整说明</button>
+  </div>
+  <p class="panel-text">更新时 DiskDrift 会关掉再打开，快照和设置都会留着。</p>
+  <div class="modal-actions">
+    <button type="button" id="update-later" class="btn btn-outline">以后再说</button>
+    <button type="button" id="update-go" class="btn btn-primary">下载并更新</button>
+  </div>
+</dialog>
 <script src="i18n.js"></script>
 <script src="app.js"></script>
 <script src="drives.js"></script>
@@ -722,6 +784,7 @@
 <script src="inspect.js"></script>
 <script src="snapshots.js"></script>
 <script src="settings.js"></script>
+<script src="update.js"></script>
 <script src="main.js"></script>
 </body>
 </html>
