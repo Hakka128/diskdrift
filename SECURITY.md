@@ -38,7 +38,7 @@ Include:
 
 | Version | Supported |
 |---|---|
-| 0.1.x (current release) | ✅ |
+| 0.4.x (current release) | ✅ |
 | older / pre-release | ❌ (security fixes land on the latest release only) |
 
 ## Response

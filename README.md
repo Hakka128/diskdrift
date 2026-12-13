@@ -257,15 +257,29 @@ the Windows installer, and how the code is laid out.
 - **Local-first.** No network, no cloud, no telemetry, no accounts.
 - Reads **filenames and sizes only** — never file contents.
 - Stores **directory-level size metadata** in your own SQLite database
-  (`diskdrift.db` in the data directory).
+  (`diskdrift.db` in the data directory), and with each snapshot the
+  **names, folders, sizes and modification times of its largest files**
+  (the 200 largest of the tree and the 10 largest below every directory of
+  at least 100 MiB). No file contents.
+- **Fast scans** (desktop app, optional, off until you allow them): a helper
+  running with administrator rights reads the NTFS volume index of the
+  drives a snapshot needs into files in `Program Files\DiskDrift Fast
+  Scan\index` (the names, folders, sizes and times of everything on the
+  drive, no file contents), which only you and administrators can read. The
+  app loads and deletes each one as the snapshot is built, removes what a
+  cancelled run writes later, and clears anything left over from a run the
+  app stopped waiting for. Uninstalling removes the helper and its folder.
 - `prune` only deletes **DiskDrift's own historical snapshots**; it never
   deletes or modifies your files.
 - Nothing of yours is ever deleted on its own, and nothing permanently: the
   desktop app moves a file or directory to the **Recycle Bin**, where it can
   be restored, only when you choose 移到回收站 on the space page and confirm.
-  It refuses tracked directories themselves, whole drives, system and
-  program folders, users' own folders and DiskDrift's data, and a file that
-  changed since you looked at it.
+  It refuses tracked directories themselves and folders holding one, whole
+  drives, system and program folders, users' own folders, DiskDrift's data,
+  links and paths through a link, anything that is no longer what you
+  confirmed, and anything the drive's Recycle Bin would not take (no Recycle
+  Bin there, set to delete at once, or too big), so nothing is deleted for
+  good; it says "moved" only when the Recycle Bin got the item.
 - No background service, no file watcher, no auto-deletion, no auto-upload.
 - The desktop app keeps to the same rules. Its two optional extras are off by
   default: a Windows scheduled task that takes snapshots and exits, and a tray
