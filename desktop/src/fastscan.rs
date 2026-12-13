@@ -24,6 +24,7 @@
 //! from the system's known folders.
 
 use std::collections::{BTreeSet, HashMap};
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -397,6 +398,65 @@ fn wait_for(path: &Path, cancel: &AtomicBool, limit: Duration) -> io::Result<()>
             ));
         }
         std::thread::sleep(POLL);
+    }
+}
+
+/// How long a run's leftovers may stay before any later request clears
+/// them: well past the longest wait for a run.
+const STALE: Duration = Duration::from_secs(15 * 60);
+
+/// A request the app gave up on (cancelled, timed out) still runs: once the
+/// helper's note for it appears, remove the volume indexes that run wrote
+/// and its markers, so no index of the whole volume stays on the disk. An
+/// index written after the note belongs to a later run and stays. Runs in
+/// the background; the handle is for tests.
+fn clean_up_late(index: PathBuf, nonce: String, letters: Vec<char>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let done = index.join(format!("done-{nonce}"));
+        let never = AtomicBool::new(false);
+        if wait_for(&done, &never, WAIT_LIMIT + START_LIMIT).is_ok() {
+            let noted = fs::metadata(&done).and_then(|m| m.modified()).ok();
+            for letter in &letters {
+                let file = index.join(format!("{letter}.ddix"));
+                let written = fs::metadata(&file).and_then(|m| m.modified()).ok();
+                if let (Some(written), Some(noted)) = (written, noted) {
+                    if written <= noted {
+                        let _ = fs::remove_file(&file);
+                    }
+                }
+            }
+        }
+        // Without a note the indexes are left to `sweep_stale`.
+        for name in [
+            format!("started-{nonce}"),
+            format!("done-{nonce}"),
+            format!("done-{nonce}.partial"),
+        ] {
+            let _ = fs::remove_file(index.join(name));
+        }
+    })
+}
+
+/// Leftovers of runs no one waits for any more (the app quit while one ran):
+/// indexes and markers older than [`STALE`].
+fn sweep_stale(index: &Path) {
+    let Ok(entries) = fs::read_dir(index) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let ours =
+            name.ends_with(".ddix") || name.starts_with("started-") || name.starts_with("done-");
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|at| now.duration_since(at).ok())
+            .is_some_and(|age| age > STALE);
+        if ours && old {
+            let _ = fs::remove_file(entry.path());
+        }
     }
 }
 
@@ -931,6 +991,7 @@ mod imp {
         cancel: &AtomicBool,
     ) -> io::Result<Vec<(char, VolumeIndex)>> {
         let index = helper_dir()?.join(INDEX_DIR);
+        sweep_stale(&index);
         // Where the helper looks: the data directory it was set up with.
         let requests = task_action()
             .and_then(|(_, arguments)| helper_data_dir(&arguments))
@@ -959,10 +1020,14 @@ mod imp {
         .and_then(|()| wait_for(&started, cancel, START_LIMIT))
         .and_then(|()| wait_for(&done, cancel, WAIT_LIMIT));
         remove_requests(&requests);
+        if let Err(e) = waited {
+            // The helper may still be running for this request.
+            clean_up_late(index, nonce, letters.iter().copied().collect());
+            return Err(e);
+        }
         let note = fs::read_to_string(&done).unwrap_or_default();
         let _ = fs::remove_file(&started);
         let _ = fs::remove_file(&done);
-        waited?;
         let mut out = Vec::new();
         for letter in read_ok(&note) {
             if !letters.contains(&letter) {
@@ -1101,5 +1166,68 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::Interrupted);
         std::fs::write(&file, "C=ok\n").unwrap();
         wait_for(&file, &never, WAIT_LIMIT).unwrap();
+    }
+
+    fn left_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_late_run_of_a_cancelled_request_leaves_nothing_behind() {
+        let td = tempfile::TempDir::new().unwrap();
+        let index = td.path().to_path_buf();
+        fs::write(index.join("started-n1"), b"").unwrap();
+        let cleaning = clean_up_late(index.clone(), "n1".into(), vec!['Q']);
+        // The helper finishes after the app gave up: its index, then its note.
+        std::thread::sleep(Duration::from_millis(150));
+        fs::write(index.join("Q.ddix"), b"mock index").unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        fs::write(index.join("done-n1"), "Q=ok\n").unwrap();
+        cleaning.join().unwrap();
+        assert!(left_in(&index).is_empty(), "{:?}", left_in(&index));
+    }
+
+    #[test]
+    fn a_later_runs_index_is_not_cleaned_up_with_an_earlier_one() {
+        let td = tempfile::TempDir::new().unwrap();
+        let index = td.path().to_path_buf();
+        // The earlier run's note, then a later run's index of the same drive.
+        fs::write(index.join("done-old"), "Q=ok\n").unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        fs::write(index.join("Q.ddix"), b"the later run").unwrap();
+        clean_up_late(index.clone(), "old".into(), vec!['Q'])
+            .join()
+            .unwrap();
+        assert_eq!(left_in(&index), ["Q.ddix"]);
+    }
+
+    #[test]
+    fn stale_leftovers_are_swept_and_fresh_ones_kept() {
+        let td = tempfile::TempDir::new().unwrap();
+        let index = td.path().to_path_buf();
+        let old = std::time::SystemTime::now() - STALE - Duration::from_secs(60);
+        for name in [
+            "R.ddix",
+            "started-a",
+            "done-a",
+            "done-b.partial",
+            "notes.txt",
+        ] {
+            fs::write(index.join(name), b"x").unwrap();
+            fs::File::options()
+                .write(true)
+                .open(index.join(name))
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+        fs::write(index.join("S.ddix"), b"a run going on").unwrap();
+        sweep_stale(&index);
+        assert_eq!(left_in(&index), ["S.ddix", "notes.txt"]);
     }
 }
