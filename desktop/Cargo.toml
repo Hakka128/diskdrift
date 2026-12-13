@@ -1,6 +1,6 @@
 [package]
 name = "diskdrift-desktop"
-version = "0.4.1"
+version = "0.5.0"
 edition = "2021"
 description = "Desktop app for DiskDrift: see what got big, without the terminal."
 license = "MIT"

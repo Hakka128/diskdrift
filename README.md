@@ -240,7 +240,7 @@ Using it (the labels in quotes are the app's own):
   the version, the automatic update check and "检查更新" / "Check for
   updates".
 
-Updating in the app (from the first version that has it): when a new version
+Updating in the app (0.5.0 and later): when a new version
 is out, a bar at the bottom says so. "查看更新" / "See the update" shows
 what is new; "下载并更新" / "Download and update" downloads it, checks its
 signature, and "重启并更新" / "Restart and update" installs it and opens the
@@ -371,10 +371,13 @@ runs as a portability/compatibility check.
   the space page drills down in place and can move things to the Recycle
   Bin; English and a dark theme; a first run of one page per step; removing
   a tracked folder.
-- **v0.4.1 (this release)**: fixes from an external code audit (the Recycle
+- **v0.4.1**: fixes from an external code audit (the Recycle
   Bin moves only what was confirmed and only into the Recycle Bin, stale
   clean-up plans, fast-scan leftovers, comparisons across scan methods,
   case-only renames).
+- **v0.5.0 (this release)**: updates from inside the desktop app (opt-in:
+  it checks GitHub at most once a day only if you allow it; signed
+  updates, installed after a confirmation).
 - Next: notifications when something grows fast or a drive is nearly full;
   automatic, opt-in snapshot retention; opt-in file-level attribution for small directories; more `--since`
   units; scheduled retention (explicit, user-approved); Windows

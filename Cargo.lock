@@ -865,7 +865,7 @@ dependencies = [
 
 [[package]]
 name = "diskdrift"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "chrono",
  "clap",
@@ -879,7 +879,7 @@ dependencies = [
 
 [[package]]
 name = "diskdrift-desktop"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "chrono",
  "diskdrift",
