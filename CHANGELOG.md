@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Release workflow: the command-line tool's Windows download is a real zip.
+  Up to 0.4.1 it was a tar file named `.zip`, which File Explorer and
+  PowerShell cannot open; the 0.5.0 zip was repackaged from the same
+  program before that release was published.
+
 ## [0.5.0] — 2026-12-13
 
 Updates from inside the desktop app. No schema change: 0.4.x and 0.5.0 share
