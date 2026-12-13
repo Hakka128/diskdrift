@@ -769,7 +769,7 @@ function renderContent(current) {
   $('chart-block').hidden = !comparison;
   $('tables').hidden = !comparison;
   if (comparison) {
-    renderHero(current, comparison.diff, now);
+    renderHero(current, comparison.diff, now, comparison.read_differently);
     renderChart(comparison, now);
     renderTable('grew', comparison.diff.grew, current.root);
     renderTable('shrank', comparison.diff.shrank, current.root);
@@ -839,7 +839,7 @@ function describeWindow(beforeIso, afterIso, since, now) {
   return recent ? t('过去 {words}', { words }) : t('上次快照之前的 {words}', { words });
 }
 
-function renderHero(current, diff, now) {
+function renderHero(current, diff, now, readDifferently) {
   const pair = t('快照 #{a}（{whenA}）→ #{b}（{whenB}）', {
     a: diff.before.snapshot_id,
     whenA: formatWhen(diff.before.created_at, now),
@@ -847,7 +847,9 @@ function renderHero(current, diff, now) {
     whenB: formatWhen(diff.after.created_at, now),
   });
   const covered = describeWindow(diff.before.created_at, diff.after.created_at, diff.since, now);
-  $('hero-caption').textContent = `${covered} · ${pair}`;
+  // Two snapshots picked by hand may have been read different ways.
+  $('hero-caption').textContent =
+    `${covered} · ${pair}` + (readDifferently ? t(' · 两张快照的扫描方式不同') : '');
 
   const delta = diff.delta_bytes;
   renderDeltaTitle($('hero-title'), delta);

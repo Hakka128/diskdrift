@@ -76,7 +76,9 @@ function renderInspect() {
   });
 
   const covered = describeWindow(report.before.created_at, report.after.created_at, comparison.since, now);
-  $('in-caption').textContent = t('这个目录 · {covered}', { covered });
+  $('in-caption').textContent =
+    t('这个目录 · {covered}', { covered }) +
+    (comparison.read_differently ? t(' · 两张快照的扫描方式不同') : '');
   renderDeltaTitle($('in-title'), report.target_delta_bytes);
   renderDrillSummary(drill, report);
   renderSizeChart(comparison, now);

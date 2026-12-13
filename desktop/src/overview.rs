@@ -72,6 +72,9 @@ pub struct Comparison {
     pub steps: Vec<Step>,
     /// How many steps the window holds before capping.
     pub total_steps: usize,
+    /// The two snapshots were read different ways (walk, volume index): a
+    /// hand-picked pair; their difference includes how each counts.
+    pub read_differently: bool,
 }
 
 /// One snapshot and its change from the previous snapshot of the same root.
@@ -200,6 +203,7 @@ fn compare(
         diff: JsonDiffReportV1::build(&diff),
         steps,
         total_steps,
+        read_differently: pair.before.scan_method != pair.after.scan_method,
     }))
 }
 
@@ -224,7 +228,9 @@ pub(crate) fn summarize_roots(snapshots: &[SnapshotRecord]) -> Vec<RootSummary> 
     roots
 }
 
-/// One step per snapshot of `root` in `(before_id, after_id]`, oldest first.
+/// One step per snapshot of `root` in `(before_id, after_id]`, oldest first,
+/// among the snapshots read the way `after_id` was: each step against the
+/// previous one read the same way, as the total is.
 fn steps_between(
     snapshots: &[SnapshotRecord],
     root: &str,
@@ -233,9 +239,16 @@ fn steps_between(
 ) -> Vec<Step> {
     let mut steps = Vec::new();
     let mut previous: Option<&SnapshotRecord> = None;
-    let in_window = snapshots
+    let method = snapshots
         .iter()
-        .filter(|s| s.root_path == root && s.id >= before_id && s.id <= after_id);
+        .find(|s| s.id == after_id)
+        .map(|s| s.scan_method.as_str());
+    let in_window = snapshots.iter().filter(|s| {
+        s.root_path == root
+            && s.id >= before_id
+            && s.id <= after_id
+            && Some(s.scan_method.as_str()) == method
+    });
     for snapshot in in_window {
         if let Some(prev) = previous {
             steps.push(Step {
@@ -569,6 +582,68 @@ mod tests {
         assert_eq!(cmp.diff.delta_bytes, 50);
         let steps: Vec<_> = cmp.steps.iter().map(|s| s.snapshot_id).collect();
         assert_eq!(steps, vec![3]);
+    }
+
+    /// A snapshot of `root` of `size` bytes, read `method`.
+    fn save_read(
+        storage: &mut Storage,
+        root: &str,
+        created_at_ms: i64,
+        size: u64,
+        method: &str,
+    ) -> i64 {
+        storage
+            .save_snapshot_with(
+                &NewSnapshot {
+                    created_at_ms,
+                    root_path: root.to_string(),
+                    total_size: size,
+                    file_count: 1,
+                    dir_count: 0,
+                    scan_duration_ms: 1,
+                    skipped_count: 0,
+                    entries: vec![EntryToWrite {
+                        path: root.to_string(),
+                        size,
+                        file_count: 1,
+                        dir_count: 0,
+                    }],
+                },
+                &diskdrift::storage::models::SnapshotExtras {
+                    scan_method: Some(method.to_string()),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn steps_chain_only_snapshots_read_the_same_way() {
+        // Audit 05: walk 100, index 175, walk 101.
+        let td = TempDir::new().unwrap();
+        let mut storage = Storage::init(td.path()).unwrap();
+        let day = 24 * HOUR_MS;
+        let walk = save_read(&mut storage, "R", T0, 100, "walk");
+        let index = save_read(&mut storage, "R", T0 + 8 * day, 175, "index");
+        save_read(&mut storage, "R", T0 + 9 * day, 101, "walk");
+        drop(storage);
+
+        let overview = build(td.path(), Some("R"), DurationSecs(30 * 86_400)).unwrap();
+        let c = comparison(&overview);
+        assert_eq!(c.diff.delta_bytes, 1);
+        let steps: Vec<i128> = c.steps.iter().map(|s| s.delta_bytes).collect();
+        assert_eq!(steps, vec![1], "not +75 then -74");
+        assert!(!c.read_differently);
+
+        // Picked by hand across the two ways: compared, and said so.
+        let picked = Choice {
+            window: DurationSecs(30 * 86_400),
+            pair: Some((walk, index)),
+        };
+        let overview = build(td.path(), Some("R"), picked).unwrap();
+        let c = comparison(&overview);
+        assert_eq!(c.diff.delta_bytes, 75);
+        assert!(c.read_differently);
     }
 
     #[test]
