@@ -69,14 +69,18 @@ listing and one analysis result. It budgets their estimated retained
 capacities together at 256 MiB and evicts detail first. Oversized results
 may not survive for another page. Temporary scan buffers, active responses,
 the SQLite page cache and allocator overhead are outside that estimate.
-The direct summaries have a separate 16 MiB allowance within that budget.
+Direct summaries can use up to an estimated 96 MiB of that budget.
+Memory is allocated as directories are indexed.
 They hold up to 16 non-empty files per directory from a committed manual scan.
 A successful incremental scan replaces only affected directories when its
 base snapshot matches the cached generation. If the delta itself exceeds
 the allowance, the old generation is discarded to avoid stale names.
-Restarting or hiding the window in the tray releases the in-memory views.
-Scans finishing while hidden cannot repopulate them. After eviction,
-request a live listing if a summary is unavailable.
+Hiding the window drops the space page, live listings, rule matches and
+history cursor. It keeps the direct summaries and their SQLite observer so
+the app can reuse file tiles on return and detect commits made while hidden.
+Manual scans finishing in the tray can update those summaries. Exiting the
+process releases them. After a restart or eviction, request a live listing
+if a summary is unavailable.
 
 Large independent MFT blocks, grouped file reductions, sorts and recognition
 work use a shared pool with at most eight workers under normal conditions.

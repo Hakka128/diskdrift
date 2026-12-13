@@ -98,15 +98,25 @@ mod tests {
         assert!(c.direct.is_some());
     }
     #[test]
-    fn hiding_the_window_releases_data_and_rejects_late_publication() {
+    fn tray_keeps_direct_summaries_and_drops_transient_pages() {
+        use diskdrift::scanner::{scan, ScanMethodChoice, ScanOptions};
         let d = tempfile::tempdir().unwrap();
-        let _writer = Storage::init(d.path()).unwrap();
+        let root = d.path().join("tree");
+        std::fs::create_dir(&root).unwrap();
+        let opts = ScanOptions {
+            root: root.clone(),
+            exclude: None,
+            max_depth: None,
+            method: ScanMethodChoice::Walk,
+        };
+        let writer = Storage::init(d.path()).unwrap();
         let queries = Queries::default();
+        std::fs::write(root.join("first"), b"1").unwrap();
+        let summary = scan(&opts, &mut |_| {}).unwrap().direct;
         let generation = {
             let mut state = queries.0.lock().unwrap();
-            state.observe(d.path()).unwrap();
+            state.publish(d.path(), 1, summary);
             let generation = state.next();
-            state.direct = Some((1, DirectFiles::default()));
             state.files = Some(("r".into(), "r".into(), generation, Arc::default()));
             state.history = Some(("r".into(), generation, 1, Some(3), 2));
             generation
@@ -114,19 +124,45 @@ mod tests {
         queries.set_in_tray(true);
         {
             let mut state = queries.0.lock().unwrap();
-            assert!(state.observer.is_none());
-            assert!(state.direct.is_none() && state.files.is_none() && state.history.is_none());
-            // A scan started before hide or a background page must not pin data.
-            state.publish(d.path(), 2, DirectFiles::default());
+            assert!(state.files.is_none() && state.history.is_none());
+            assert_eq!(
+                state.direct.as_ref().unwrap().1.get(&root).unwrap()[0].name,
+                "first"
+            );
+            // A scan can finish after hide. Keep its summary, but a background
+            // request must not pin a live directory listing.
+            std::fs::write(root.join("second"), b"22").unwrap();
+            let updated = scan(&opts, &mut |_| {}).unwrap().direct;
+            writer
+                .connection()
+                .execute_batch("CREATE TABLE scanned(x INTEGER)")
+                .unwrap();
+            state.publish(d.path(), 2, updated);
             state.files = Some(("r".into(), "r".into(), generation, Arc::default()));
             state.trim();
-            assert!(state.direct.is_none() && state.files.is_none() && state.observer.is_none());
+            assert!(state.files.is_none());
         }
         queries.set_in_tray(false);
+        {
+            let mut state = queries.0.lock().unwrap();
+            state.observe(d.path()).unwrap();
+            let (id, summaries) = state.direct.as_ref().unwrap();
+            assert_eq!(*id, 2);
+            assert_eq!(summaries.get(&root).unwrap()[0].name, "second");
+            assert_ne!(state.next(), generation);
+        }
+        queries.set_in_tray(true);
+        writer
+            .connection()
+            .execute_batch("INSERT INTO scanned VALUES (1)")
+            .unwrap();
+        queries.set_in_tray(false);
         let mut state = queries.0.lock().unwrap();
-        state.publish(d.path(), 3, DirectFiles::default());
-        assert_eq!(state.direct.as_ref().unwrap().0, 3);
-        assert_ne!(state.next(), generation);
+        state.observe(d.path()).unwrap();
+        assert!(
+            state.direct.is_none(),
+            "a commit while hidden invalidates summaries"
+        );
     }
     #[test]
     fn another_writer_invalidates_cached_pages() {
@@ -313,9 +349,12 @@ fn describe(e: diskdrift::error::DiskDriftError) -> String {
 }
 impl Cache {
     fn clear(&mut self) {
+        self.direct = None;
+        self.clear_pages();
+    }
+    fn clear_pages(&mut self) {
         self.space = None;
         self.files = None;
-        self.direct = None;
         self.history = None;
         self.hits = None;
     }
@@ -361,9 +400,6 @@ impl Cache {
             .ok_or_else(|| "no_snapshot".into())
     }
     fn publish(&mut self, dir: &Path, id: i64, direct: DirectFiles) {
-        if self.in_tray {
-            return;
-        }
         // The commit changes data_version. Save the previous generation
         // before observe invalidates the other pages and their cursors.
         let previous = self.direct.take();
@@ -375,9 +411,12 @@ impl Cache {
     }
     fn trim(&mut self) {
         if self.in_tray {
-            self.clear();
-            self.observer = None;
-            return;
+            // Keep the same observer with the resident summaries. SQLite's
+            // data_version is only comparable on the same connection.
+            self.clear_pages();
+            if self.direct.is_none() {
+                self.observer = None;
+            }
         }
         let size = self.space.as_ref().map_or(0, |(_, v)| v.bytes);
         let direct = self.direct.as_ref().map_or(0, |(_, v)| v.bytes());
@@ -419,13 +458,11 @@ impl Queries {
 
     pub fn reuse(&self, from: i64, to: i64) {
         if let (Ok(mut state), Ok(dir)) = (self.0.lock(), data_dir()) {
-            if state.in_tray {
-                return;
-            }
             let saved = state.direct.take().filter(|(id, _)| *id == from);
             if state.observe(&dir).is_ok() {
                 state.clear();
                 state.direct = saved.map(|(_, files)| (to, files));
+                state.trim();
             }
         }
     }
@@ -459,17 +496,6 @@ impl Queries {
         for _ in 0..2 {
             let observed = {
                 let mut cache = self.0.lock().map_err(|_| "index_unavailable")?;
-                if cache.in_tray {
-                    // A hidden WebView may still request a legacy space page.
-                    // Answer it without opening a persistent observer or caching.
-                    let generation = cache.next();
-                    drop(cache);
-                    let page = space::build(&dir, key.0.as_deref(), key.1.as_deref(), key.2, key.3)
-                        .map_err(describe)?;
-                    return page
-                        .map(|p| read(&View::new(p, None, generation)))
-                        .transpose();
-                }
                 cache.observe(&dir)?;
                 if let Some((_, view)) = cache.space.as_ref().filter(|(k, _)| k == &key) {
                     return read(view).map(Some);
@@ -479,9 +505,6 @@ impl Queries {
             let page = space::build(&dir, key.0.as_deref(), key.1.as_deref(), key.2, key.3)
                 .map_err(describe)?;
             let mut cache = self.0.lock().map_err(|_| "index_unavailable")?;
-            if cache.in_tray {
-                continue;
-            }
             cache.observe(&dir)?;
             if cache.observer.as_ref().map(|(_, v)| *v) != observed {
                 continue;

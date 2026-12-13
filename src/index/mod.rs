@@ -55,9 +55,9 @@ impl FileItem {
     }
 }
 
-// A scan can populate this even before the first space query. Keep its
-// allowance well below the combined foreground cache ceiling.
-const DIRECT_LIMIT: usize = 16 << 20;
+// Retain direct summaries across tray visits, leaving space within the
+// combined cache budget for the active view and on-demand listings.
+const DIRECT_LIMIT: usize = 96 << 20;
 
 #[derive(Debug, Clone, Default)]
 pub struct DirectFiles {
