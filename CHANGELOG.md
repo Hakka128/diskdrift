@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.1] — 2026-12-13
+
+Fixes from an external code audit of 0.4.0, and clearer pages after the
+switch to fast scans. No schema change: 0.4.0 and 0.4.1 share the database.
+
 ### Fixed
 
 - Desktop app: after the first snapshot read another way (fast scan or
@@ -326,7 +331,8 @@ Initial public release.
 - Local-first: no network, no telemetry, no cloud, no accounts.
 - Excludes its own data directory from scans; never deletes user files.
 
-[Unreleased]: https://github.com/Hakka128/diskdrift/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Hakka128/diskdrift/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/Hakka128/diskdrift/releases/tag/v0.4.1
 [0.4.0]: https://github.com/Hakka128/diskdrift/releases/tag/v0.4.0
 [0.3.0]: https://github.com/Hakka128/diskdrift/releases/tag/v0.3.0
 [0.2.1]: https://github.com/Hakka128/diskdrift/releases/tag/v0.2.1
