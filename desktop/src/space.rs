@@ -35,6 +35,8 @@ pub struct SpacePage {
     pub created_at: String,
     /// The shown directory's size.
     pub total_bytes: u64,
+    /// How many files it holds, at any depth.
+    pub file_count: u64,
     /// The window the changes cover; 0 when changes were not asked for.
     pub window_days: u32,
     /// The snapshot the changes are measured from; `None` when changes were
@@ -46,7 +48,9 @@ pub struct SpacePage {
     pub loose_files_bytes: u64,
     /// The largest files under the shown directory, biggest first.
     pub largest_files: Vec<FileDoc>,
-    /// The snapshot recorded its largest files (not the case before schema v4).
+    /// The snapshot recorded its largest files (not the case before schema
+    /// v4). When it did, an empty `largest_files` with files in `file_count`
+    /// means none was big enough to be kept, not that there are none.
     pub files_recorded: bool,
 }
 
@@ -151,6 +155,9 @@ pub fn build(
         Some((dir, size)) => (dir.to_string(), size),
         None => (root.clone(), latest.total_size_u64()),
     };
+    let file_count = storage
+        .get_entry(latest.id, &dir)?
+        .map_or_else(|| latest.file_count_u64(), |entry| entry.file_count);
 
     let mut children = storage.get_direct_children(latest.id, &dir)?;
     children.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.path.cmp(&b.path)));
@@ -190,8 +197,7 @@ pub fn build(
             modified_at: f.modified_at_ms.map(rfc3339_utc),
         })
         .collect();
-    let files_recorded =
-        !largest_files.is_empty() || !storage.largest_files(latest.id, &root, 1)?.is_empty();
+    let files_recorded = !largest_files.is_empty() || storage.snapshot_recorded_files(latest.id)?;
 
     Ok(Some(SpacePage {
         snapshot_id: latest.id,
@@ -212,6 +218,7 @@ pub fn build(
         loose_files_bytes,
         largest_files,
         files_recorded,
+        file_count,
         trail: trail(&root, &dir),
         dir,
         root,

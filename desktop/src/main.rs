@@ -445,15 +445,23 @@ fn recycle_preview(path: String) -> Result<recycle::Preview, String> {
     ))
 }
 
-/// Move `path` to the Recycle Bin, after checking it is what the user saw.
-/// True when it went; false when the user said no to Windows' own question.
+/// Move `path` to the Recycle Bin, after checking it is what the user saw
+/// (`is_dir`, `identity`, and a file's size and time from the preview;
+/// `bytes`, how big it is as far as known). `moved` when the Recycle Bin got
+/// it, `kept` when it is still there (the user said no to Windows' own
+/// question), `unclear` when it is gone and the Recycle Bin could not be
+/// seen to get it.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command(async)]
 fn move_to_recycle_bin(
     window: WebviewWindow,
     path: String,
+    is_dir: bool,
+    identity: Option<String>,
     size_bytes: Option<u64>,
     modified_ms: Option<i64>,
-) -> Result<bool, String> {
+    bytes: Option<u64>,
+) -> Result<&'static str, String> {
     let dir = data_dir().map_err(|e| messages::describe(&e))?;
     let roots = tracked_roots(&dir).map_err(|e| messages::describe(&e))?;
     #[cfg(windows)]
@@ -464,19 +472,25 @@ fn move_to_recycle_bin(
         0
     };
     let seen = recycle::Seen {
+        is_dir,
+        identity,
         size_bytes,
         modified_ms,
+        bytes,
     };
-    match recycle::move_to_recycle_bin(
-        Path::new(&path),
-        &roots,
-        &recycle::Protected::here(&dir),
-        seen,
-        handle,
-    )? {
-        recycle::Outcome::Moved => Ok(true),
-        recycle::Outcome::Kept => Ok(false),
-    }
+    Ok(
+        match recycle::move_to_recycle_bin(
+            Path::new(&path),
+            &roots,
+            &recycle::Protected::here(&dir),
+            &seen,
+            handle,
+        )? {
+            recycle::Outcome::Moved => "moved",
+            recycle::Outcome::Kept => "kept",
+            recycle::Outcome::Unclear => "unclear",
+        },
+    )
 }
 
 /// Show a file or directory selected in File Explorer.

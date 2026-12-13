@@ -243,6 +243,15 @@ const EN = {
     'This snapshot was taken before the update and recorded no files; the next one will.',
   '（就在这个目录里）': '(right in this folder)',
   '已移到回收站': 'Moved to the Recycle Bin',
+  '已不在原处': 'No longer there',
+  '{name} 已经不在原处了，但没能确认它进了回收站。请到回收站里看一下。':
+    '{name} is no longer there, but it could not be confirmed that it went to the Recycle Bin. Please look in the Recycle Bin.',
+  '这里有 {count} 个文件，都没有大到被这次快照记下来。': (p) =>
+    many(
+      p.n,
+      'There is {count} file here, not big enough to be recorded by this snapshot.',
+      'There are {count} files here, none big enough to be recorded by this snapshot.',
+    ),
   '在资源管理器中显示 {name}': 'Show {name} in File Explorer',
   '在资源管理器中显示': 'Show in File Explorer',
   '{name} 的更多操作': 'More actions for {name}',

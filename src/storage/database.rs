@@ -187,6 +187,25 @@ impl Storage {
         Ok(id)
     }
 
+    /// Whether a snapshot looked at files at all. Every snapshot taken since
+    /// schema v4 keeps its largest files, so an empty list from it means
+    /// "none big enough" (or only empty files), not "not recorded". Told from
+    /// what the snapshot carries: a scan method (v5), volume figures (v4, on
+    /// Windows), or any recorded file.
+    pub fn snapshot_recorded_files(&self, snapshot_id: i64) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT scan_method IS NOT NULL OR volume_total IS NOT NULL \
+                 OR EXISTS (SELECT 1 FROM large_files WHERE snapshot_id = ?1) \
+                 FROM snapshots WHERE id = ?1",
+                [snapshot_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(false))
+    }
+
     /// The largest files a snapshot recorded in `under` or below it, biggest
     /// first, at most `limit`. A scan keeps the largest files of the whole tree
     /// and of every directory of at least 100 MiB (see `scanner::largest`),
