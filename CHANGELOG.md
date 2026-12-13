@@ -6,6 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Desktop app: after the first snapshot read another way (fast scan or
+  not), 概览 says there is nothing to compare yet and that the next snapshot
+  brings the changes (it showed only the size), and 目录下钻 no longer says
+  the root has a single snapshot.
+- Desktop app: the 快照 page's change since the previous snapshot and the
+  磁盘 page's 7-day change no longer compare snapshots read different ways
+  (a fast-scan snapshot against a walked one), which mixed the difference
+  in counting into the change.
+
 ## [0.4.0] — 2026-12-12
 
 Scans read the NTFS volume index, and the desktop app can too after one

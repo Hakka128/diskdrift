@@ -127,6 +127,8 @@ const EN = {
   ' 只有这一张快照，还比不出变化。过一段时间再点“立即快照”，这里就会列出变大和变小的目录。':
     ' has only this snapshot, so there is nothing to compare yet. Press “Snapshot now” again later and the folders that grew and shrank will be listed here.',
   '快照 #{id} · {when}': 'Snapshot #{id} · {when}',
+  ' 还比不出变化。再拍一张快照，这里就会列出变大和变小的目录。':
+    ': nothing to compare yet. Take another snapshot and the folders that grew and shrank will be listed here.',
   '自选的两张快照': 'Two snapshots of your choice',
   '记录还不到 {words}，从最早的一张算起': 'Less than {words} recorded, counted from the earliest',
   '过去 {span}（{words}前没有快照，取了更早的一张）': 'Past {span} (no snapshot from {words} ago, so an earlier one)',
@@ -267,8 +269,8 @@ const EN = {
   '子目录': 'Subfolder',
   '状态': 'Status',
   '{path} 不在这次对比的两张快照里，已回到根目录。': '{path} is in neither of the two snapshots compared; back at the root.',
-  '{root} 只有一张快照，还比不出变化。再拍一张之后，这里可以一层一层看是哪个子目录在变。':
-    '{root} has only one snapshot, so there is nothing to compare yet. After the next one, you can see here, level by level, which subfolder is changing.',
+  '{root} 还比不出变化。再拍一张快照之后，这里可以一层一层看是哪个子目录在变。':
+    'There is nothing to compare in {root} yet. After the next snapshot, you can see here, level by level, which subfolder is changing.',
   '对比 #{a}（{dayA}）→ #{b}（{dayB}）': 'Comparing #{a} ({dayA}) → #{b} ({dayB})',
   '这个目录 · {covered}': 'This folder · {covered}',
   '从 {before} 增长到 {after}': 'Grew from {before} to {after}',

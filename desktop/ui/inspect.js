@@ -50,7 +50,8 @@ function renderInspect() {
   } else if (!drill) {
     notice = t('还没有快照。');
   } else if (!comparison) {
-    notice = t('{root} 只有一张快照，还比不出变化。再拍一张之后，这里可以一层一层看是哪个子目录在变。', {
+    // One snapshot, or none read the same way as the latest: nothing to compare.
+    notice = t('{root} 还比不出变化。再拍一张快照之后，这里可以一层一层看是哪个子目录在变。', {
       root: drill.root,
     });
   }
