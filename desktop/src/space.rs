@@ -160,7 +160,9 @@ pub fn build(
         .map_or_else(|| latest.file_count_u64(), |entry| entry.file_count);
 
     let mut children = storage.get_direct_children(latest.id, &dir)?;
-    children.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.path.cmp(&b.path)));
+    diskdrift::index::sort_by(&mut children, |a, b| {
+        b.size.cmp(&a.size).then_with(|| a.path.cmp(&b.path))
+    });
     let in_children: u64 = children.iter().map(|c| c.size).sum();
     let loose_files_bytes = total_bytes.saturating_sub(in_children);
 
@@ -174,9 +176,11 @@ pub fn build(
         };
         if let Ok(pair) = diff::select_pair_for_root(&storage, &root, selection) {
             if pair.before.id != pair.after.id && pair.after.id == latest.id {
-                for entry in
-                    diff::merge_children_deltas(&storage, pair.before.id, pair.after.id, &dir)?
-                {
+                for entry in diff::children_deltas(
+                    &storage.get_direct_children(pair.before.id, &dir)?,
+                    &children,
+                    &dir,
+                ) {
                     changes.insert(entry.path, entry.delta);
                 }
                 compared_with = Some(ComparedWith {

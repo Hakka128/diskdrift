@@ -12,6 +12,7 @@ mod choice;
 mod drill;
 mod drives;
 mod fastscan;
+mod ipc;
 mod lang;
 mod lock;
 mod messages;
@@ -222,30 +223,6 @@ fn drives(window_days: u32) -> Result<drives::DrivesPage, String> {
         let data_dir = data_dir()?;
         let volumes = diskdrift::volume::list();
         drives::build(&data_dir, &volumes, window_days.clamp(1, 3650), now_ms())
-    };
-    build().map_err(|e| messages::describe(&e))
-}
-
-/// Everything the space usage page shows for `root` (the most recently
-/// snapshotted one when `None` or not tracked): its parts now, their change
-/// over `window_days` (0: none) and up to `file_limit` largest files.
-/// `None` without any snapshot.
-#[tauri::command(async)]
-fn space(
-    root: Option<String>,
-    dir: Option<String>,
-    window_days: u32,
-    file_limit: usize,
-) -> Result<Option<space::SpacePage>, String> {
-    let build = || -> LibResult<Option<space::SpacePage>> {
-        let data_dir = data_dir()?;
-        space::build(
-            &data_dir,
-            root.as_deref(),
-            dir.as_deref(),
-            window_days.min(3650),
-            file_limit.min(500),
-        )
     };
     build().map_err(|e| messages::describe(&e))
 }
@@ -561,6 +538,7 @@ fn open_release_page(version: String) -> Result<(), String> {
 /// scan (nothing is stored then).
 #[tauri::command]
 async fn take_snapshot(
+    queries: State<'_, Arc<ipc::Queries>>,
     app: AppHandle,
     state: State<'_, AppState>,
     path: String,
@@ -571,8 +549,9 @@ async fn take_snapshot(
     scanning.store(true, Ordering::SeqCst);
     let cancel = state.cancel.clone();
     cancel.store(false, Ordering::SeqCst);
+    let queries = Arc::clone(&queries);
     let outcome = tauri::async_runtime::spawn_blocking(move || {
-        run_snapshot(Path::new(&path), &on_progress, &cancel)
+        run_snapshot(Path::new(&path), &on_progress, &cancel, &queries)
     })
     .await;
     scanning.store(false, Ordering::SeqCst);
@@ -604,6 +583,7 @@ fn run_snapshot(
     path: &Path,
     on_progress: &Channel<u64>,
     cancel: &AtomicBool,
+    queries: &ipc::Queries,
 ) -> LibResult<JsonSnapshotReportV1> {
     let data_dir = data_dir()?;
     let indexes = fastscan::indexes_for(&data_dir, &[path.to_path_buf()], cancel);
@@ -619,6 +599,11 @@ fn run_snapshot(
         }
     };
     let outcome = fastscan::snapshot(&mut service, path, &indexes, &mut report, cancel)?;
+    if let Some(direct) = service.take_direct() {
+        queries.publish(outcome.snapshot_id, direct);
+    } else if let Some(previous) = service.unchanged_from() {
+        queries.reuse(previous, outcome.snapshot_id);
+    }
     Ok(JsonSnapshotReportV1::build(&outcome))
 }
 
@@ -1103,6 +1088,7 @@ fn main() {
             Some(vec![TRAY_ARGUMENT]),
         ))
         .manage(AppState::default())
+        .manage(Arc::new(ipc::Queries::default()))
         .manage(tray::TrayMenu::default())
         .manage(update::Updates::default())
         .setup(move |app| {
@@ -1139,7 +1125,12 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             drives,
-            space,
+            ipc::space,
+            ipc::space_summary,
+            ipc::directory_children_page,
+            ipc::directory_files_page,
+            ipc::cleanup_candidates_page,
+            ipc::snapshot_history_page,
             overview,
             inspect,
             open_folder,

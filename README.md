@@ -264,6 +264,14 @@ cargo run -p diskdrift-desktop
 [`desktop/README.md`](desktop/README.md) describes what it does, how to build
 the Windows installer, and how the code is laid out.
 
+## Storage upgrade
+
+This version automatically migrates the shared snapshot database to schema
+v6 when it opens it. Earlier binaries cannot open v6. If you need to roll
+back, close the app and CLI and back up the data directory before upgrading.
+Use matching versions of the CLI and desktop app. See the
+[backend notes](docs/backend-index.md) for query and recovery details.
+
 ## Privacy
 
 - **Local-first.** No cloud, no telemetry, no accounts. The only network
@@ -274,6 +282,11 @@ the Windows installer, and how the code is laid out.
   **names, folders, sizes and modification times of its largest files**
   (the 200 largest of the tree and the 10 largest below every directory of
   at least 100 MiB). No file contents.
+- The optional per-directory summaries of up to 16 direct files, browsed
+  listings and cleanup matches stay in memory. Incremental NTFS scans may
+  also store directory identifiers, a volume and journal identifier, the
+  excluded data directory and a journal position. This adds no filenames to
+  the snapshot database. DiskDrift never creates or changes the USN journal.
 - **Fast scans** (desktop app, optional, off until you allow them): a helper
   running with administrator rights reads the NTFS volume index of the
   drives a snapshot needs into files in `Program Files\DiskDrift Fast
