@@ -17,6 +17,7 @@ members = [".", "desktop"]
 default-members = ["."]
 
 [dependencies]
+rayon = "1.12"
 chrono = "0.4"
 clap = { version = "4", features = ["derive"] }
 indicatif = "0.17"

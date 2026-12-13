@@ -49,13 +49,20 @@ pub struct StatusReport {
 pub struct SnapshotService {
     data_dir: PathBuf,
     storage: Storage,
+    direct: Option<crate::index::DirectFiles>,
+    unchanged_from: Option<i64>,
 }
 
 impl SnapshotService {
     /// Open (and if needed create + migrate) the storage. Idempotent init.
     pub fn new(data_dir: PathBuf) -> Result<Self> {
         let storage = Storage::init(&data_dir)?;
-        Ok(Self { data_dir, storage })
+        Ok(Self {
+            data_dir,
+            storage,
+            direct: None,
+            unchanged_from: None,
+        })
     }
 
     /// The spelling a root already has in the database when `root` is that
@@ -110,7 +117,32 @@ impl SnapshotService {
         raw_root: &Path,
         on_progress: &mut dyn FnMut(u64),
     ) -> Result<SnapshotOutcome> {
-        self.run_snapshot_cancellable(raw_root, on_progress, &AtomicBool::new(false))
+        let cancel = AtomicBool::new(false);
+        // CLI callers may already have volume access. Never start or install
+        // the desktop helper here. Honor a forced directory walk.
+        #[cfg(windows)]
+        if std::env::var(scanner::SCAN_METHOD_ENV).as_deref() != Ok("walk") {
+            let root = self.root_as_stored(Self::resolve_root(raw_root)?)?;
+            self.check_root_not_in_data_dir(&root)?;
+            let base = self
+                .storage
+                .baseline(&root.to_string_lossy(), &self.data_dir.to_string_lossy())?;
+            if let Some(base) = base {
+                if let Ok(batch) = scanner::journal::read(&root, Some((base.journal, base.cursor)))
+                {
+                    match self.run_journal(&root, &batch, None, &cancel) {
+                        Err(DiskDriftError::RootUnavailable { .. }) => {}
+                        result => return result,
+                    }
+                }
+            }
+            if let Ok(mark) = scanner::journal::read(&root, None) {
+                return self.run_with(&root, &cancel, Some(&mark), |opts, _| {
+                    scanner::scan_cancellable(opts, on_progress, &cancel)
+                });
+            }
+        }
+        self.run_snapshot_cancellable(raw_root, on_progress, &cancel)
     }
 
     /// Like [`SnapshotService::run_snapshot`], but gives up as soon as
@@ -124,7 +156,7 @@ impl SnapshotService {
         on_progress: &mut dyn FnMut(u64),
         cancel: &AtomicBool,
     ) -> Result<SnapshotOutcome> {
-        self.run_with(raw_root, cancel, |options| {
+        self.run_with(raw_root, cancel, None, |options, _| {
             scanner::scan_cancellable(options, on_progress, cancel)
         })
     }
@@ -141,17 +173,144 @@ impl SnapshotService {
         index: &VolumeIndex,
         cancel: &AtomicBool,
     ) -> Result<SnapshotOutcome> {
-        self.run_with(raw_root, cancel, |options| {
+        self.run_with(raw_root, cancel, None, |options, _| {
             scanner::scan_with_index(options, index, Some(cancel))
         })
+    }
+
+    /// Consume the volatile, committed summary at most once.
+    pub fn take_direct(&mut self) -> Option<crate::index::DirectFiles> {
+        self.direct.take()
+    }
+
+    /// Original generation when an exact copy was committed without a rescan.
+    pub fn unchanged_from(&self) -> Option<i64> {
+        self.unchanged_from
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+    pub fn journal_baseline(
+        &self,
+        raw_root: &Path,
+    ) -> Result<Option<crate::scanner::journal::Baseline>> {
+        let root = self.root_as_stored(Self::resolve_root(raw_root)?)?;
+        self.storage
+            .baseline(&root.to_string_lossy(), &self.data_dir.to_string_lossy())
+    }
+
+    pub fn run_journal(
+        &mut self,
+        root: &Path,
+        batch: &crate::scanner::journal::Batch,
+        index: Option<&VolumeIndex>,
+        cancel: &AtomicBool,
+    ) -> Result<SnapshotOutcome> {
+        if index.is_none() {
+            self.direct = None;
+            self.unchanged_from = None;
+            if let Some(outcome) = self.try_unchanged(root, batch, cancel)? {
+                return Ok(outcome);
+            }
+        }
+        self.run_with(root, cancel, Some(batch), |opts, store| {
+            if let Some(idx) = index {
+                if idx.volume() != batch.volume {
+                    return Err(std::io::ErrorKind::InvalidData.into());
+                }
+                scanner::scan_with_index(opts, idx, Some(cancel))
+            } else {
+                super::incremental::apply(store, opts, batch, cancel)
+            }
+        })
+    }
+
+    fn try_unchanged(
+        &mut self,
+        raw: &Path,
+        batch: &scanner::journal::Batch,
+        cancel: &AtomicBool,
+    ) -> Result<Option<SnapshotOutcome>> {
+        let started = std::time::Instant::now();
+        let root = self.root_as_stored(Self::resolve_root(raw)?)?;
+        self.check_root_not_in_data_dir(&root)?;
+        let Some(base) = self
+            .storage
+            .baseline(&root.to_string_lossy(), &self.data_dir.to_string_lossy())?
+        else {
+            return Ok(None);
+        };
+        if batch.volume != base.volume
+            || batch.journal != base.journal
+            || batch.start != base.cursor
+            || batch.next < base.cursor
+            || scanner::journal::reference(&root).ok() != Some(base.root_ref)
+            || scanner::volume_of(&root).ok().as_ref() != Some(&base.volume)
+        {
+            return Ok(None);
+        }
+        let Some(old) = self.storage.get_snapshot(base.snapshot)? else {
+            return Ok(None);
+        };
+        {
+            let mut known = self.storage.connection().prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM journal_dirs
+                 WHERE snapshot_id=?1 AND reference IN (?2,?3))",
+            )?;
+            for e in &batch.changes {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(DiskDriftError::Cancelled);
+                }
+                if e.reason & 0x10000 != 0
+                    || known.query_row((base.snapshot, e.file as i64, e.parent as i64), |r| {
+                        r.get::<_, bool>(0)
+                    })?
+                {
+                    return Ok(None);
+                }
+            }
+        }
+        let volume = crate::volume::space_of(&root);
+        if cancel.load(Ordering::SeqCst) {
+            return Err(DiskDriftError::Cancelled);
+        }
+        let created_at_ms = chrono::Utc::now().timestamp_millis();
+        let elapsed = started.elapsed();
+        let Some(snapshot_id) = self.storage.copy_unchanged(
+            &base,
+            batch,
+            created_at_ms,
+            elapsed.as_millis() as i64,
+            volume,
+        )?
+        else {
+            return Ok(None);
+        };
+        self.unchanged_from = Some(base.snapshot);
+        Ok(Some(SnapshotOutcome {
+            snapshot_id,
+            created_at_ms,
+            root_path: root,
+            total_size: old.total_size_u64(),
+            file_count: old.file_count_u64(),
+            dir_count: old.dir_count_u64(),
+            skipped_count: 0,
+            elapsed,
+            warnings: vec![],
+            method: scanner::ScanMethod::Index,
+        }))
     }
 
     fn run_with(
         &mut self,
         raw_root: &Path,
         cancel: &AtomicBool,
-        scan: impl FnOnce(&ScanOptions) -> std::io::Result<ScanResult>,
+        batch: Option<&crate::scanner::journal::Batch>,
+        scan: impl FnOnce(&ScanOptions, &Storage) -> std::io::Result<ScanResult>,
     ) -> Result<SnapshotOutcome> {
+        self.direct = None;
+        self.unchanged_from = None;
         let root = Self::resolve_root(raw_root)?;
         let root = self.root_as_stored(root)?;
         self.check_root_not_in_data_dir(&root)?;
@@ -171,7 +330,7 @@ impl SnapshotService {
             max_depth: None,
             method: scanner::ScanMethodChoice::Auto,
         };
-        let result = match scan(&options) {
+        let result = match scan(&options, &self.storage) {
             Ok(result) => result,
             Err(_) if cancel.load(Ordering::Relaxed) => return Err(DiskDriftError::Cancelled),
             Err(e) => {
@@ -187,8 +346,9 @@ impl SnapshotService {
         }
 
         let created_at_ms = chrono::Utc::now().timestamp_millis();
-        let snapshot_id = self.store(&result, &root, created_at_ms)?;
+        let snapshot_id = self.store(&result, &root, created_at_ms, batch)?;
 
+        self.direct = Some(result.direct);
         Ok(SnapshotOutcome {
             snapshot_id,
             created_at_ms,
@@ -213,7 +373,13 @@ impl SnapshotService {
     }
 
     /// Persist a scan result (path lossy-UTF8 keys, sizes saturated to i64).
-    fn store(&mut self, result: &ScanResult, root: &Path, created_at_ms: i64) -> Result<i64> {
+    fn store(
+        &mut self,
+        result: &ScanResult,
+        root: &Path,
+        created_at_ms: i64,
+        batch: Option<&crate::scanner::journal::Batch>,
+    ) -> Result<i64> {
         let entries = result
             .entries
             .iter()
@@ -249,7 +415,15 @@ impl SnapshotService {
                 .collect(),
             scan_method: Some(result.method.as_str().to_string()),
         };
-        self.storage.save_snapshot_with(&input, &extras)
+        let policy = self.data_dir.to_string_lossy();
+        let checkpoint = batch
+            .filter(|b| {
+                result.summary.skipped_count == 0
+                    && !result.identities.is_empty()
+                    && scanner::volume_of(root).is_ok_and(|volume| volume == b.volume)
+            })
+            .map(|b| (b, result.identities.as_slice(), policy.as_ref()));
+        self.storage.save_checkpoint(&input, &extras, checkpoint)
     }
 
     /// Build a status report without materializing storage (no DB → not

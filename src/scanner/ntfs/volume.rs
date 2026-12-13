@@ -82,6 +82,10 @@ pub(crate) fn volume_device(path: &Path) -> io::Result<OsString> {
 
 /// The MFT record number of a directory.
 pub(crate) fn record_of(dir: &Path) -> io::Result<usize> {
+    Ok(ref_record(file_reference(dir)?) as usize)
+}
+
+pub(crate) fn file_reference(dir: &Path) -> io::Result<u64> {
     let f = OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
@@ -91,7 +95,48 @@ pub(crate) fn record_of(dir: &Path) -> io::Result<usize> {
     if unsafe { GetFileInformationByHandle(f.as_raw_handle(), &mut info) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(ref_record((u64::from(info[11]) << 32) | u64::from(info[12])) as usize)
+    Ok((u64::from(info[11]) << 32) | u64::from(info[12]))
+}
+
+/// Only the two synchronous journal read operations supported by this module.
+pub(crate) fn control(
+    handle: &File,
+    code: u32,
+    input: &[u8],
+    output: &mut [u8],
+) -> io::Result<usize> {
+    if !matches!(code, 0x900f4 | 0x900bb) {
+        return Err(invalid("unsupported volume query"));
+    }
+    let mut returned = 0;
+    let in_len = u32::try_from(input.len()).map_err(|_| invalid("input size"))?;
+    let out_len = u32::try_from(output.len()).map_err(|_| invalid("output size"))?;
+    let ptr = if input.is_empty() {
+        std::ptr::null()
+    } else {
+        input.as_ptr().cast()
+    };
+    // SAFETY: the synchronous call borrows a live handle and disjoint buffers
+    // with checked lengths. No overlapped I/O, no retained pointers.
+    let ok = unsafe {
+        DeviceIoControl(
+            handle.as_raw_handle(),
+            code,
+            ptr,
+            in_len,
+            output.as_mut_ptr().cast(),
+            out_len,
+            &mut returned,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if returned > out_len {
+        return Err(invalid("journal response too large"));
+    }
+    Ok(returned as usize)
 }
 
 struct VolumeData {
@@ -282,12 +327,10 @@ pub(crate) fn read_device(
             left -= want;
             queued += want;
 
-            let mut p = 0;
-            while p + rs <= buf.len() && next < count {
-                records.parse_record(&mut buf[p..p + rs], next);
-                p += rs;
-                next += 1;
-            }
+            let complete = (buf.len() / rs).min(count - next);
+            let p = complete * rs;
+            records.parse_chunk(&mut buf[..p], next, rs)?;
+            next += complete;
             buf.drain(..p);
             on_progress(next as u64);
         }

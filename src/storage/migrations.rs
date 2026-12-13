@@ -100,7 +100,34 @@ const MIGRATIONS: &[&str] = &[
     // were all walks. The index also counts folders a walk cannot open, so
     // changes are only computed between snapshots read the same way.
     "ALTER TABLE snapshots ADD COLUMN scan_method TEXT;",
+    // v6. Only directory keys and references are durable. No new file names.
+    "ALTER TABLE paths ADD COLUMN parent_key INTEGER;
+     CREATE TABLE journal_roots (
+       snapshot_id INTEGER PRIMARY KEY REFERENCES snapshots(id) ON DELETE CASCADE,
+       volume TEXT NOT NULL, journal INTEGER NOT NULL, cursor INTEGER NOT NULL,
+       root_ref INTEGER NOT NULL, policy TEXT NOT NULL
+     );
+     CREATE TABLE journal_dirs (
+       snapshot_id INTEGER NOT NULL REFERENCES journal_roots(snapshot_id) ON DELETE CASCADE,
+       reference INTEGER NOT NULL, path_id INTEGER NOT NULL,
+       PRIMARY KEY(snapshot_id,reference)
+     ) WITHOUT ROWID;
+     CREATE INDEX idx_snapshots_root_id ON snapshots(root_path,id);",
 ];
+
+// Stable FNV-1a over the same prefix as SQLite LIKE. This is a candidate
+// filter only. LIKE and the component check still decide membership.
+pub(super) fn directory_key(path: &str) -> i64 {
+    let prefix = path.strip_suffix(std::path::MAIN_SEPARATOR).unwrap_or(path);
+    prefix.bytes().fold(0xcbf29ce484222325u64, |h, b| {
+        (h ^ u64::from(b.to_ascii_lowercase())).wrapping_mul(0x100000001b3)
+    }) as i64
+}
+
+pub(super) fn parent_key(path: &str) -> Option<i64> {
+    path.rsplit_once(std::path::MAIN_SEPARATOR)
+        .map(|(parent, _)| directory_key(parent))
+}
 
 /// Latest schema version this binary understands.
 pub fn latest_version() -> i64 {
@@ -144,6 +171,28 @@ pub fn migrate(conn: &mut Connection) -> Result<()> {
                 return Ok(Step::AlreadyDone);
             }
             tx.execute_batch(script)?;
+            if target == 6 {
+                // Page by ID so upgrades do not retain a whole path table in RAM.
+                let mut read =
+                    tx.prepare("SELECT id,path FROM paths WHERE id>?1 ORDER BY id LIMIT 1024")?;
+                let mut update = tx.prepare("UPDATE paths SET parent_key=?1 WHERE id=?2")?;
+                let mut last = i64::MIN;
+                loop {
+                    let rows = read
+                        .query_map([last], |r| {
+                            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                        })?
+                        .collect::<rusqlite::Result<Vec<_>>>()?;
+                    if rows.is_empty() {
+                        break;
+                    }
+                    for (id, path) in rows {
+                        update.execute((parent_key(&path), id))?;
+                        last = id;
+                    }
+                }
+                tx.execute_batch("CREATE INDEX idx_paths_parent ON paths(parent_key)")?;
+            }
             tx.pragma_update(None, "user_version", target)?;
             tx.commit()?;
             Ok(Step::Applied)

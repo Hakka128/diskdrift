@@ -48,6 +48,7 @@ struct Frame {
     depth: usize,
     /// The largest files below this directory so far.
     files: TopFiles,
+    direct: Vec<crate::index::FileItem>,
 }
 
 /// The device id of a metadata, where the platform can provide one.
@@ -89,8 +90,10 @@ pub(crate) fn run(
         agg: DirAgg::default(),
         depth: 0,
         files: TopFiles::new(DIR_LARGEST_FILES),
+        direct: Vec::new(),
     }];
 
+    let mut direct = crate::index::DirectFiles::default();
     let mut entries: Vec<DirEntry> = Vec::new();
     let mut warnings: Vec<ScanWarning> = Vec::new();
     let mut largest = TopFiles::new(LARGEST_FILES);
@@ -115,6 +118,7 @@ pub(crate) fn run(
         if top_next.is_none() {
             let frame = stack.pop().expect("root frame is always alive");
             let is_root = stack.is_empty();
+            direct.add(&frame.path, frame.direct);
             let files = frame.files.into_sorted();
             if frame.agg.total_size >= DIR_LARGEST_MIN_BYTES {
                 dir_files.extend(files.iter().cloned());
@@ -181,18 +185,55 @@ pub(crate) fn run(
                     top.agg.add_file(size);
                     let for_dir = top.files.would_keep(size);
                     let for_all = largest.would_keep(size);
+                    let for_direct = ft.is_file()
+                        && size > 0
+                        && (top.direct.len() < crate::index::TOP
+                            || top.direct.last().is_some_and(|f| f.size < size));
+                    if !(for_dir || for_all || for_direct) {
+                        continue;
+                    }
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    let modified_ms = modified_ms(&md);
+                    if for_direct {
+                        let at = top.direct.partition_point(|f| f.size >= size);
+                        if top.direct.len() == crate::index::TOP {
+                            top.direct.pop();
+                        }
+                        if !(for_dir || for_all) {
+                            top.direct.insert(
+                                at,
+                                crate::index::FileItem {
+                                    name,
+                                    size,
+                                    modified_ms,
+                                },
+                            );
+                            continue;
+                        }
+                        top.direct.insert(
+                            at,
+                            crate::index::FileItem {
+                                name: name.clone(),
+                                size,
+                                modified_ms,
+                            },
+                        );
+                    }
                     if for_dir || for_all {
                         let file = LargeFile {
                             dir: top.path.clone(),
-                            name: entry.file_name().to_string_lossy().into_owned(),
+                            name,
                             size,
-                            modified_at_ms: modified_ms(&md),
+                            modified_at_ms: modified_ms,
                         };
-                        if for_all {
-                            largest.push(file.clone());
-                        }
-                        if for_dir {
-                            top.files.push(file);
+                        match (for_all, for_dir) {
+                            (true, true) => {
+                                largest.push(file.clone());
+                                top.files.push(file);
+                            }
+                            (true, false) => largest.push(file),
+                            (false, true) => top.files.push(file),
+                            _ => {}
                         }
                     }
                     continue;
@@ -233,6 +274,7 @@ pub(crate) fn run(
                             agg: DirAgg::default(),
                             depth: parent_depth + 1,
                             files: TopFiles::new(DIR_LARGEST_FILES),
+                            direct: Vec::new(),
                         });
                     }
                     Err(e) => {
@@ -265,6 +307,8 @@ pub(crate) fn run(
         summary,
         warnings,
         largest_files: merge_largest(largest.into_sorted(), dir_files),
+        direct,
+        identities: Vec::new(),
         method: ScanMethod::Walk,
     })
 }

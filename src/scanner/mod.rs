@@ -8,6 +8,7 @@
 
 pub mod aggregate;
 pub mod entry;
+pub mod journal;
 pub mod largest;
 mod ntfs;
 pub mod walker;
@@ -114,7 +115,7 @@ pub struct ScanWarning {
 /// Final output of a scan: every accounted directory + summary, and the
 /// largest files: the [`LARGEST_FILES`] largest overall plus the
 /// [`DIR_LARGEST_FILES`] largest below each directory of at least
-/// [`DIR_LARGEST_MIN_BYTES`], each file once. Other files leave no record.
+/// [`DIR_LARGEST_MIN_BYTES`], each file once. Direct summaries are volatile.
 #[derive(Debug, Clone)]
 pub struct ScanResult {
     pub root: PathBuf,
@@ -123,6 +124,10 @@ pub struct ScanResult {
     pub warnings: Vec<ScanWarning>,
     /// Biggest first.
     pub largest_files: Vec<LargeFile>,
+    /// Volatile direct children only, never included in snapshot exports.
+    pub direct: crate::index::DirectFiles,
+    /// Full NTFS references, in entry order. Empty on ordinary walks.
+    pub identities: Vec<u64>,
     /// How the tree was read.
     pub method: ScanMethod,
 }

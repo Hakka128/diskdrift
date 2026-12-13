@@ -4,7 +4,7 @@
 //! power-loss-safe, documented in DESIGN §5), foreign keys enforced, a busy
 //! timeout for the rare concurrent reader, and a migration header when opened.
 //!
-//! Schema (v4): `snapshots` (one row per scan, with the volume's size and
+//! Schema (v6): `snapshots` (one row per scan, with the volume's size and
 //! free space when known), `paths` (each distinct directory path once),
 //! `entries` (one row per directory per snapshot, keyed by
 //! `(snapshot_id, path_id)`) and `large_files` (a snapshot's largest files).
@@ -71,6 +71,9 @@ impl Storage {
         Ok(Some(Self::open(data_dir)?))
     }
 
+    pub(crate) fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
     /// Absolute path of the database file.
     pub fn database_path(&self) -> PathBuf {
         config::db_path(&self.data_dir)
@@ -105,6 +108,15 @@ impl Storage {
         input: &NewSnapshot,
         extras: &SnapshotExtras,
     ) -> Result<i64> {
+        self.save_checkpoint(input, extras, None)
+    }
+
+    pub(crate) fn save_checkpoint(
+        &mut self,
+        input: &NewSnapshot,
+        extras: &SnapshotExtras,
+        checkpoint: Option<(&crate::scanner::journal::Batch, &[u64], &str)>,
+    ) -> Result<i64> {
         use crate::storage::models::u64_to_i64;
         let tx = self
             .conn
@@ -132,23 +144,75 @@ impl Storage {
         let id = tx.last_insert_rowid();
 
         {
+            if let Some((batch, ids, policy)) = checkpoint {
+                if ids.len() != input.entries.len() || ids.is_empty() {
+                    return Err(rusqlite::Error::InvalidQuery.into());
+                }
+                let root_id = input
+                    .entries
+                    .iter()
+                    .position(|e| e.path == input.root_path)
+                    .ok_or(rusqlite::Error::InvalidQuery)?;
+                tx.execute("DELETE FROM journal_roots WHERE snapshot_id IN (SELECT id FROM snapshots WHERE root_path=?1)",[&input.root_path])?;
+                tx.execute(
+                    "INSERT INTO journal_roots VALUES(?1,?2,?3,?4,?5,?6)",
+                    rusqlite::params![
+                        id,
+                        batch.volume,
+                        batch.journal as i64,
+                        batch.next,
+                        ids[root_id] as i64,
+                        policy
+                    ],
+                )?;
+            }
+            let mut save_ref = tx.prepare("INSERT INTO journal_dirs VALUES(?1,?2,?3)")?;
             let mut find_path = tx.prepare("SELECT id FROM paths WHERE path = ?1")?;
-            let mut insert_path = tx.prepare("INSERT INTO paths (path) VALUES (?1)")?;
+            let mut insert_path =
+                tx.prepare("INSERT INTO paths (path,parent_key) VALUES (?1,?2)")?;
             let mut insert_entry = tx.prepare(
                 "INSERT INTO entries (snapshot_id, path_id, size, file_count, dir_count) \
                  VALUES (?1, ?2, ?3, ?4, ?5)",
             )?;
-            for e in &input.entries {
-                let path_id = match find_path
-                    .query_row([&e.path], |r| r.get::<_, i64>(0))
-                    .optional()?
-                {
-                    Some(path_id) => path_id,
-                    None => {
-                        insert_path.execute([&e.path])?;
-                        tx.last_insert_rowid()
+            // Repeated scans commonly visit directories in insertion order. Stream
+            // existing keys until the first mismatch. Never infer an ID by position.
+            let mut ordered = tx.prepare("SELECT id,path FROM paths WHERE id>=?1 ORDER BY id")?;
+            let mut stream = if input.entries.len() >= 256 {
+                let first = find_path
+                    .query_row([&input.entries[0].path], |r| r.get::<_, i64>(0))
+                    .optional()?;
+                first.map(|id| ordered.query([id])).transpose()?
+            } else {
+                None
+            };
+            for (i, e) in input.entries.iter().enumerate() {
+                let matched = match &mut stream {
+                    Some(rows) => match rows.next()? {
+                        Some(row) if row.get_ref(1)?.as_str().ok() == Some(e.path.as_str()) => {
+                            Some(row.get::<_, i64>(0)?)
+                        }
+                        _ => None,
+                    },
+                    None => None,
+                };
+                let path_id = if let Some(existing) = matched {
+                    existing
+                } else {
+                    stream = None;
+                    match find_path
+                        .query_row([&e.path], |r| r.get::<_, i64>(0))
+                        .optional()?
+                    {
+                        Some(path_id) => path_id,
+                        None => {
+                            insert_path.execute((&e.path, migrations::parent_key(&e.path)))?;
+                            tx.last_insert_rowid()
+                        }
                     }
                 };
+                if let Some((_, ids, _)) = checkpoint {
+                    save_ref.execute((id, ids[i] as i64, path_id))?;
+                }
                 insert_entry.execute(rusqlite::params![
                     id,
                     path_id,
@@ -169,7 +233,7 @@ impl Storage {
                 {
                     Some(dir_id) => dir_id,
                     None => {
-                        insert_path.execute([&f.dir])?;
+                        insert_path.execute((&f.dir, migrations::parent_key(&f.dir)))?;
                         tx.last_insert_rowid()
                     }
                 };
@@ -185,6 +249,102 @@ impl Storage {
 
         tx.commit()?;
         Ok(id)
+    }
+
+    /// A stale baseline can never be combined with a newer walk or another root.
+    pub fn baseline(
+        &self,
+        root: &str,
+        policy: &str,
+    ) -> Result<Option<crate::scanner::journal::Baseline>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT j.snapshot_id,j.volume,j.journal,j.cursor,j.root_ref FROM journal_roots j
+            WHERE j.snapshot_id=(SELECT MAX(id) FROM snapshots WHERE root_path=?1)
+             AND j.policy=?2",
+                (root, policy),
+                |r| {
+                    Ok(crate::scanner::journal::Baseline {
+                        snapshot: r.get(0)?,
+                        volume: r.get(1)?,
+                        journal: r.get::<_, i64>(2)? as u64,
+                        cursor: r.get(3)?,
+                        root_ref: r.get::<_, i64>(4)? as u64,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Copy a verified, unchanged generation within SQLite. The immutable
+    /// entries still belong to the new snapshot. Never re-intern paths or
+    /// deserialize a whole directory tree on the no-change path.
+    pub(crate) fn copy_unchanged(
+        &mut self,
+        base: &crate::scanner::journal::Baseline,
+        batch: &crate::scanner::journal::Batch,
+        at: i64,
+        elapsed: i64,
+        space: Option<VolumeSpace>,
+    ) -> Result<Option<i64>> {
+        use crate::storage::models::u64_to_i64;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let rows = tx.execute(
+            "INSERT INTO snapshots
+               (created_at, root_path, total_size, file_count, dir_count, scan_duration_ms,
+                skipped_count, size_kind, volume_total, volume_free, scan_method)
+             SELECT ?1, s.root_path, s.total_size, s.file_count, s.dir_count, ?2,
+                    0, s.size_kind, ?3, ?4, s.scan_method
+             FROM snapshots s JOIN journal_roots j ON s.id = j.snapshot_id
+             WHERE s.id = ?5 AND j.cursor = ?6 AND j.journal = ?7
+               AND j.volume = ?8 AND j.root_ref = ?9
+               AND s.scan_method = 'index' AND s.skipped_count = 0
+               AND s.id = (SELECT MAX(t.id) FROM snapshots t WHERE t.root_path = s.root_path)",
+            rusqlite::params![
+                at,
+                elapsed,
+                space.map(|v| u64_to_i64(v.total)),
+                space.map(|v| u64_to_i64(v.free)),
+                base.snapshot,
+                batch.start,
+                batch.journal as i64,
+                batch.volume,
+                base.root_ref as i64
+            ],
+        )?;
+        if rows != 1 {
+            return Ok(None);
+        }
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO entries SELECT ?1, path_id, size, file_count, dir_count
+             FROM entries WHERE snapshot_id = ?2",
+            (id, base.snapshot),
+        )?;
+        tx.execute(
+            "INSERT INTO large_files SELECT ?1, dir_id, name, size, modified_at
+             FROM large_files WHERE snapshot_id = ?2",
+            (id, base.snapshot),
+        )?;
+        tx.execute(
+            "INSERT INTO journal_roots SELECT ?1, volume, journal, ?2, root_ref, policy
+             FROM journal_roots WHERE snapshot_id = ?3",
+            (id, batch.next, base.snapshot),
+        )?;
+        tx.execute(
+            "INSERT INTO journal_dirs SELECT ?1, reference, path_id
+             FROM journal_dirs WHERE snapshot_id = ?2",
+            (id, base.snapshot),
+        )?;
+        tx.execute(
+            "DELETE FROM journal_roots WHERE snapshot_id=?1",
+            [base.snapshot],
+        )?;
+        tx.commit()?;
+        Ok(Some(id))
     }
 
     /// Whether a snapshot looked at files at all. Every snapshot taken since
@@ -395,6 +555,25 @@ impl Storage {
         Ok(out)
     }
 
+    /// Stable keyset window. No OFFSET scan, even for very old snapshots.
+    pub fn history_window(
+        &self,
+        root: &str,
+        before: Option<i64>,
+        limit: usize,
+    ) -> Result<Vec<SnapshotRecord>> {
+        let sql = format!(
+            "SELECT {} FROM snapshots WHERE root_path=?1 AND id<?2 ORDER BY id DESC LIMIT ?3",
+            snapshot_column_list()
+        );
+        let mut statement = self.conn.prepare_cached(&sql)?;
+        let rows = statement.query_map(
+            (root, before.unwrap_or(i64::MAX), limit.min(500) as i64),
+            SnapshotRecord::from_row,
+        )?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     /// Time series of one path across a root's snapshots read the same way
     /// as its newest one (see migration v5).
     ///
@@ -544,12 +723,13 @@ impl Storage {
         let pattern = subtree_like_pattern(path);
         let mut stmt = self.conn.prepare(
             "SELECT p.path, e.size, e.file_count, e.dir_count \
-             FROM entries e JOIN paths p ON p.id = e.path_id \
-             WHERE e.snapshot_id = ?1 AND p.path LIKE ?2 ESCAPE '\\'",
+             FROM paths p INDEXED BY idx_paths_parent CROSS JOIN entries e \
+             WHERE p.parent_key=?3 AND e.snapshot_id=?1 AND e.path_id=p.id \
+                AND p.path LIKE ?2 ESCAPE '\\'",
         )?;
         let parent = Path::new(path);
         let rows = stmt.query_map(
-            rusqlite::params![snapshot_id, pattern],
+            rusqlite::params![snapshot_id, pattern, migrations::directory_key(path)],
             EntryRecord::from_row,
         )?;
         let mut out = Vec::new();

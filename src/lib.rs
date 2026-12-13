@@ -18,6 +18,7 @@ pub mod diff;
 pub mod error;
 pub mod forecast;
 pub mod history;
+pub mod index;
 pub mod inspect;
 pub mod json;
 pub mod output;
