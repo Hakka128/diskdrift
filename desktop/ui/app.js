@@ -45,6 +45,9 @@ const state = {
   // Whether the first run has the fast-scan page (not set up yet, and
   // possible here); null until known.
   fastStep: null,
+  // Whether the guide asks about checking for new versions (possible here
+  // and not answered yet); null until known.
+  updateStep: null,
   firstRoots: null, // { home, system_drive }: folders offered without a dialog
   firstChoice: null, // 'home' | 'drive' | 'other'
   otherRoot: null, // last folder picked through "其他目录"
@@ -332,6 +335,7 @@ function refreshPage(options) {
   if (state.view === 'snapshots') loadSnapshots(options);
   if (state.view === 'settings') {
     renderAppearance();
+    loadUpdateState();
     loadAutoState();
     loadTrayState();
     loadFastScan();
@@ -389,6 +393,7 @@ function render() {
     renderSettings();
   }
   renderScan();
+  renderUpdateBar();
 }
 
 /**
@@ -397,7 +402,7 @@ function render() {
  */
 function renderWelcome() {
   const step = state.welcome;
-  for (const page of ['language', 'update', 'fast', 'pick', 'scan']) {
+  for (const page of ['language', 'update', 'fast', 'pick', 'scan', 'updates']) {
     $(`welcome-${page}`).hidden = step !== page;
   }
   // The last page asks about daily snapshots; after an update it comes
@@ -406,6 +411,7 @@ function renderWelcome() {
   document.querySelector('#welcome-done .done-strip').hidden = step === 'auto';
   if (step === 'language') {
     ensureFastStep();
+    ensureUpdateStep();
     renderLanguageOptions();
   }
 
@@ -416,7 +422,11 @@ function renderWelcome() {
     fast: pages.indexOf('fast') + 1,
     pick: pages.indexOf('pick') + 1,
     done: pages.indexOf(state.guide === 'upgrade' ? 'auto' : 'done') + 1,
+    updates: pages.indexOf('updates') + 1,
   };
+  // The daily page ends the guide unless the update question follows.
+  $('welcome-enter').textContent =
+    (step === 'done' || step === 'auto') && nextPage(step) ? t('下一步') : t('进入概览');
   for (const holder of document.querySelectorAll('.onboard-steps')) {
     const n = number[holder.dataset.step];
     const bars = Array.from({ length: total }, (_, i) => el('i', { class: i < n ? 'is-on' : '' }));
@@ -480,7 +490,7 @@ function goWelcome(step) {
 /** The pages with a step number in the guide showing (the language page has none). */
 function guidePages() {
   if (state.guide === 'upgrade') return state.guidePages.filter((page) => page !== 'language');
-  return [...(state.fastStep ? ['fast'] : []), 'pick', 'done'];
+  return [...(state.fastStep ? ['fast'] : []), 'pick', 'done', ...(state.updateStep ? ['updates'] : [])];
 }
 
 /** The page after `from`; null when the guide is over. */
@@ -491,6 +501,7 @@ function nextPage(from) {
   }
   if (from === 'language') return state.fastStep ? 'fast' : 'pick';
   if (from === 'fast') return 'pick';
+  if (from === 'done') return state.updateStep ? 'updates' : null;
   return null;
 }
 
@@ -500,6 +511,7 @@ function previousPage(from) {
     return at > 0 ? state.guidePages[at - 1] : 'update';
   }
   if (from === 'fast') return 'language';
+  if (from === 'updates') return 'done';
   return state.fastStep ? 'fast' : 'language';
 }
 
@@ -517,6 +529,7 @@ function finishGuide() {
   tauri.core.invoke('mark_guide_seen').catch(() => {});
   showView('overview');
   render();
+  autoCheckForUpdate();
 }
 
 /**
@@ -542,8 +555,11 @@ async function maybeShowUpgradeGuide() {
   } catch {
     // Not offered, then.
   }
-  // The language is new for everyone; the other two only where they apply.
-  state.guidePages = ['language', fast ? 'fast' : null, dailyOff ? 'auto' : null].filter(Boolean);
+  // The language is new for everyone; the others only where they apply.
+  const updates = await ensureUpdateStep();
+  state.guidePages = ['language', fast ? 'fast' : null, dailyOff ? 'auto' : null, updates ? 'updates' : null].filter(
+    Boolean,
+  );
   if (!state.guidePages.length) {
     tauri.core.invoke('mark_guide_seen').catch(() => {});
     return false;
@@ -1297,6 +1313,7 @@ function init() {
   initInspect();
   initSnapshots();
   initSettings();
+  initUpdates();
 
   buildRange();
 
@@ -1310,8 +1327,19 @@ function init() {
 
   $('welcome-language-go').addEventListener('click', async () => {
     await ensureFastStep();
+    await ensureUpdateStep();
     goNext('language');
   });
+  $('welcome-updates-back').addEventListener('click', () => goWelcome(previousPage('updates')));
+  for (const [id, enabled] of [
+    ['welcome-updates-no', false],
+    ['welcome-updates-yes', true],
+  ]) {
+    $(id).addEventListener('click', async () => {
+      await setUpdateCheck(enabled);
+      goNext('updates');
+    });
+  }
   $('welcome-update-go').addEventListener('click', () => goNext('update'));
   $('welcome-update-skip').addEventListener('click', finishGuide);
   $('welcome-fast-back').addEventListener('click', () => goWelcome(previousPage('fast')));
@@ -1324,7 +1352,7 @@ function init() {
   $('welcome-pick-back').addEventListener('click', () => goWelcome(previousPage('pick')));
   $('welcome-start').addEventListener('click', startFirstSnapshot);
   $('welcome-cancel').addEventListener('click', cancelSnapshot);
-  $('welcome-enter').addEventListener('click', finishGuide);
+  $('welcome-enter').addEventListener('click', () => goNext(state.welcome));
 
   for (const kind of ['grew', 'shrank']) {
     $(`${kind}-more`).addEventListener('click', () => {
@@ -1353,7 +1381,9 @@ function init() {
   loadAppearance()
     .then(() => load())
     .then(async () => {
-      if (!(await maybeShowUpgradeGuide())) checkFastHint();
+      if (await maybeShowUpgradeGuide()) return;
+      checkFastHint();
+      autoCheckForUpdate();
     });
 }
 
@@ -1443,6 +1473,8 @@ function relabel() {
   renderFastScan();
   renderTrayCard();
   renderWelcomeAuto();
+  renderUpdateBar();
+  renderUpdateAbout();
   if (state.data) renderAutoCard(new Date());
   if (drv.page || drv.error) renderDrives();
   if (sp.page || sp.error) renderSpace();

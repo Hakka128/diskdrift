@@ -116,9 +116,28 @@ jobs:
       - name: Install the Tauri CLI
         run: cargo install tauri-cli --version 2.13.0 --locked
 
+      # In-app updates: with the signing key (a repository secret), the build
+      # also signs the installer (.sig) for the app's updater. Without it the
+      # installer is built unsigned and no update manifest is made; a tag
+      # build then fails once the app carries the key's public half, so no
+      # release goes out that installed copies could not update to.
       - name: Build the desktop installer
         working-directory: desktop
-        run: cargo tauri build --target ${{ matrix.target }}
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          PUBKEY="$(node -e "console.log(require('./tauri.conf.json').plugins.updater.pubkey)")"
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            cargo tauri build --target ${{ matrix.target }} --config '{"bundle":{"createUpdaterArtifacts":true}}'
+          elif [ -n "$PUBKEY" ] && [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            echo "::error::the app checks for signed updates but the signing key secret is missing"
+            exit 1
+          else
+            cargo tauri build --target ${{ matrix.target }}
+          fi
 
       # Install it silently, start the installed program once without a
       # window, and uninstall it again.
@@ -147,6 +166,42 @@ jobs:
           SETUP="DiskDrift_${VERSION}_x64-setup"
           cp "target/${{ matrix.target }}/release/bundle/nsis/${SETUP}.exe" .
           sha256sum "${SETUP}.exe" > "${SETUP}.sha256"
+          # The update manifest the app reads (releases/latest/download/latest.json):
+          # this version, its notes from the changelog, where the installer is,
+          # its signature and size.
+          SIG="target/${{ matrix.target }}/release/bundle/nsis/${SETUP}.exe.sig"
+          if [ -f "$SIG" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            [ "$GITHUB_REF_TYPE" = "tag" ] || TAG="v${VERSION}"
+            URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${SETUP}.exe" \
+            SIG="$SIG" SETUP="$SETUP" node -e '
+              const fs = require("fs");
+              const version = process.env.VERSION;
+              const log = fs.readFileSync("CHANGELOG.md", "utf8").replace(/\r\n/g, "\n");
+              const start = log.indexOf(`## [${version}]`);
+              const rest = start < 0 ? "" : log.slice(log.indexOf("\n", start) + 1);
+              const end = rest.search(/^## \[/m);
+              const notes = (end < 0 ? rest : rest.slice(0, end)).trim();
+              // The Chinese notes, when written (release-notes/zh-CN/<version>.md).
+              const zhFile = `release-notes/zh-CN/${version}.md`;
+              const notesZh = fs.existsSync(zhFile) ? fs.readFileSync(zhFile, "utf8").trim() : undefined;
+              const manifest = {
+                version,
+                notes,
+                notes_zh: notesZh,
+                pub_date: new Date().toISOString(),
+                platforms: {
+                  "windows-x86_64": {
+                    signature: fs.readFileSync(process.env.SIG, "utf8").trim(),
+                    url: process.env.URL,
+                    size: fs.statSync(`${process.env.SETUP}.exe`).size,
+                  },
+                },
+              };
+              fs.writeFileSync("latest.json", JSON.stringify(manifest, null, 2) + "\n");
+            '
+            cat latest.json
+          fi
           ls -l diskdrift-v* DiskDrift_*
           cat ./*.sha256
 
@@ -161,6 +216,7 @@ jobs:
             diskdrift-v*.sha256
             DiskDrift_*-setup.exe
             DiskDrift_*-setup.sha256
+            latest.json
 
       - name: Upload to release
         if: github.ref_type == 'tag'
@@ -174,3 +230,4 @@ jobs:
             diskdrift-v*.sha256
             DiskDrift_*-setup.exe
             DiskDrift_*-setup.sha256
+            latest.json

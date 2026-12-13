@@ -7,10 +7,10 @@ to the CLI archive. How to use it, step by step, is in the Chinese manual,
 [`docs/README.zh-CN.md`](../docs/README.zh-CN.md#桌面应用).
 
 It calls the `diskdrift` library directly — no CLI subprocess — and uses the
-same data directory as the CLI, so both see the same snapshots. Like the CLI it
-makes no network requests: the page is plain HTML/CSS/JS bundled into the
-binary, with system fonts only, and a content security policy that refuses
-anything that is not local.
+same data directory as the CLI, so both see the same snapshots. The page is
+plain HTML/CSS/JS bundled into the binary, with system fonts only, and a
+content security policy that refuses anything that is not local. The one
+network request, the optional update check, is made by the Rust side.
 
 ## What works
 
@@ -48,7 +48,21 @@ anything that is not local.
   one root can switch to another.
 - **Settings**: fast scans, the tracked directories (adding one, or removing
   one with all its snapshots after a confirmation, never the last), the
-  theme and the language, and where the data lives.
+  theme and the language, where the data lives, and the version with the
+  update check.
+- **Updates** (`src/update.rs`, `ui/update.js`), through Tauri's updater
+  plugin. Nothing goes online until the user allows it, on a guide page or
+  in the settings; then the app fetches
+  `releases/latest/download/latest.json` from GitHub at most once a day when
+  it opens (or on 检查更新). A new version shows a bar; it downloads only
+  after a confirmation, the plugin checks its minisign signature against the
+  public key in `tauri.conf.json`, and installing (refused while a snapshot,
+  clean-up or compaction runs) closes the app and runs the installer in
+  update mode, which keeps the scheduled task, the start-up entry and the
+  fast-scan helper. The helper counts as current by its protocol, not the
+  app's version, so an update does not ask for administrator rights again.
+  A build whose updater has no public key shows none of this, and a
+  development build only talks to a test server on 127.0.0.1.
 - **Fast scans** (`src/fastscan.rs`): snapshots built from the NTFS volume
   index instead of walking the tree. The app runs without administrator
   rights, so once, with the user's permission, Windows copies a small
@@ -69,8 +83,9 @@ anything that is not local.
 - **First run**: an opening animation (a click or a key skips it), then, with
   no snapshots yet, one page per step: the language, fast scans (when they
   can be set up), a folder (home, the system drive, or any other) and its
-  first snapshot, and whether to take one every day. Someone who used an
-  older version sees, once, only the new settings that apply.
+  first snapshot, whether to take one every day, and whether to check for
+  new versions. Someone who used an older version sees, once, only the new
+  settings that apply.
 - **Own title bar**: the window has no system title bar. The page draws the
   minimize / maximize / close buttons and a drag strip, so its colours run to
   the window's top edge. The window keeps the standard resizable styles, so
@@ -149,8 +164,8 @@ display language.
 - The installer is not code-signed, so Windows SmartScreen warns about it
   when it has been downloaded from the internet.
 - If the WebView2 runtime is missing (it ships with Windows 11), the
-  installer downloads Microsoft's bootstrapper to install it. That is the
-  only time anything here goes online; the app itself never does.
+  installer downloads Microsoft's bootstrapper to install it. Apart from
+  that, only the app's optional update check goes online.
 
 The first build downloads the NSIS toolchain and Tauri's NSIS helper plugin
 from Tauri's GitHub releases into `%LOCALAPPDATA%\tauri` and checks their
@@ -158,7 +173,15 @@ hashes.
 
 Tagged releases build the installer the same way and attach it to the GitHub
 release, after installing it, starting it once and uninstalling it on the
-build machine (`.github/workflows/release.yml`).
+build machine (`.github/workflows/release.yml`). With the updater's signing
+key in the repository secrets (`TAURI_SIGNING_PRIVATE_KEY` and
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, made with `cargo tauri signer
+generate`), the build also signs the installer and the release gets
+`latest.json`: the version, the notes (this version's `CHANGELOG.md`
+section, and `release-notes/zh-CN/<version>.md` in Chinese when it exists),
+the installer's address, signature and size. Once `tauri.conf.json` carries
+the public key, a tag build without the secret fails rather than publish a
+release installed copies could not update to.
 
 ## Layout
 
@@ -172,6 +195,8 @@ build machine (`.github/workflows/release.yml`).
   across processes (a locked file in the data directory), so a manual
   snapshot and the scheduled run never collide.
 - `src/tray.rs` — the optional tray icon and its menu.
+- `src/update.rs` — checking for, downloading and installing updates, and
+  when the automatic check is due.
 - `src/fastscan.rs` — fast scans: setting the helper up and removing it, the
   helper itself, and the app's side. `src/recycle.rs` — moving to the
   Recycle Bin and what it refuses. `src/lang.rs` — the backend's language.

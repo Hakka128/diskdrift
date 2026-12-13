@@ -144,6 +144,11 @@ pub struct Settings {
     pub guide_seen: bool,
     pub theme: Theme,
     pub language: Language,
+    /// Check for a new version by itself (at most once a day). `None` until
+    /// the user answered: the guide asks.
+    pub update_check: Option<bool>,
+    /// When the last check for a new version ran, Unix epoch ms.
+    pub update_checked_ms: Option<i64>,
 }
 
 impl Default for Settings {
@@ -161,6 +166,8 @@ impl Default for Settings {
             guide_seen: false,
             theme: Theme::System,
             language: Language::System,
+            update_check: None,
+            update_checked_ms: None,
         }
     }
 }
@@ -195,6 +202,12 @@ impl Settings {
         text.push_str(&format!("guide_seen={}\n", flag(self.guide_seen)));
         text.push_str(&format!("theme={}\n", self.theme.as_str()));
         text.push_str(&format!("language={}\n", self.language.as_str()));
+        if let Some(check) = self.update_check {
+            text.push_str(&format!("update_check={}\n", flag(check)));
+        }
+        if let Some(at) = self.update_checked_ms {
+            text.push_str(&format!("update_checked={at}\n"));
+        }
         for root in &self.auto_off_roots {
             text.push_str(&format!("auto_off_root={root}\n"));
         }
@@ -234,6 +247,10 @@ impl Settings {
                 }
                 "time" => settings.time = TimeOfDay::parse(value).unwrap_or(settings.time),
                 "theme" => settings.theme = Theme::parse(value).unwrap_or(settings.theme),
+                "update_check" => settings.update_check = flag.or(settings.update_check),
+                "update_checked" => {
+                    settings.update_checked_ms = value.parse().ok().or(settings.update_checked_ms)
+                }
                 "language" => {
                     settings.language = Language::parse(value).unwrap_or(settings.language)
                 }
@@ -285,6 +302,8 @@ mod tests {
         assert!(!settings.guide_seen);
         assert_eq!(settings.theme, Theme::System);
         assert_eq!(settings.language, Language::System);
+        assert_eq!(settings.update_check, None, "not asked yet");
+        assert_eq!(settings.update_checked_ms, None);
         assert!(settings.root_is_automatic("anything"));
         assert!(!path(td.path()).exists(), "reading creates nothing");
     }
@@ -308,6 +327,8 @@ mod tests {
             guide_seen: true,
             theme: Theme::Dark,
             language: Language::English,
+            update_check: Some(false),
+            update_checked_ms: Some(1_797_000_000_000),
         };
         // Paths keep their spaces, `=` and non-ASCII characters.
         settings.set_root_automatic(r"D:\My Files\a=b", false);

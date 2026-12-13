@@ -210,8 +210,10 @@ Using it (the labels in quotes are the app's own):
 - **First run**: choose the language, turn on fast scans if you like
   (Windows asks once for administrator rights; a whole system drive then
   takes seconds), pick a folder (your user folder, the whole system drive,
-  or another one), take the first snapshot, and optionally switch on
-  "每天自动拍一张" / "Take a snapshot every day".
+  or another one), take the first snapshot, optionally switch on
+  "每天自动拍一张" / "Take a snapshot every day", and say whether the app
+  may check for new versions ("自动检查" / "Check automatically"; off unless
+  you choose it).
 - **磁盘 (Drives)**: every drive's size and free space, and for the one
   filling up fastest, a free-space line and the day it will be full at the
   recent rate.
@@ -234,9 +236,18 @@ Using it (the labels in quotes are the app's own):
   snapshots are deleted after a confirmation; your files are not touched);
   automatic snapshots daily or weekly at a time you pick, run by Windows
   Task Scheduler so the app need not be open; the theme and the language;
-  the tray and start with Windows; where the data lives.
+  the tray and start with Windows; where the data lives; under 关于 (About),
+  the version, the automatic update check and "检查更新" / "Check for
+  updates".
 
-Upgrading: run the new installer. When it asks, choose "Do not uninstall"
+Updating in the app (from the first version that has it): when a new version
+is out, a bar at the bottom says so. "查看更新" / "See the update" shows
+what is new; "下载并更新" / "Download and update" downloads it, checks its
+signature, and "重启并更新" / "Restart and update" installs it and opens the
+app again, keeping your snapshots and settings, automatic snapshots and the
+fast-scan setup included.
+
+Upgrading by hand: run the new installer. When it asks, choose "Do not uninstall"
 ("请勿卸载" in the Chinese installer); "Uninstall before installing" ("安装前卸载")
 switches automatic snapshots and start with Windows off, and you have to
 switch them on again in the settings.
@@ -254,7 +265,8 @@ the Windows installer, and how the code is laid out.
 
 ## Privacy
 
-- **Local-first.** No network, no cloud, no telemetry, no accounts.
+- **Local-first.** No cloud, no telemetry, no accounts. The only network
+  request is the desktop app's update check, and only if you allow it.
 - Reads **filenames and sizes only** — never file contents.
 - Stores **directory-level size metadata** in your own SQLite database
   (`diskdrift.db` in the data directory), and with each snapshot the
@@ -283,8 +295,13 @@ the Windows installer, and how the code is laid out.
 - No background service, no file watcher, no auto-deletion, no auto-upload.
 - The desktop app keeps to the same rules. Its two optional extras are off by
   default: a Windows scheduled task that takes snapshots and exits, and a tray
-  icon. It makes no network requests; its one link opens the project page in
-  your browser.
+  icon. Its links open the project's GitHub pages in your browser. It goes
+  online only to check for new versions, and only if you allowed it (the
+  first-run guide asks; 设置 → 关于 has the switch): at most once a day when
+  it opens, or when you click "检查更新", it fetches the newest release's
+  manifest (`latest.json`) from GitHub and sends nothing of yours. An update
+  downloads only when you confirm it and is installed only if its signature
+  matches the key built into the app.
 
 ## Performance
 

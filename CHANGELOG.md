@@ -6,6 +6,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Desktop app: updates from inside the app. The first-run guide, and the
+  guide after an upgrade, ask whether to check for new versions; with that
+  allowed, the app asks GitHub at most once a day when it opens (设置 → 关于
+  has the switch and a 检查更新 button). A new version shows a bar at the
+  bottom; it downloads only when you confirm, is installed only if its
+  signature matches the key built into the app, and the app opens again on
+  the new version with snapshots and settings kept. This is DiskDrift's
+  first network access, and it is off until you allow it. Versions before
+  this one update by running the new installer once.
+
+### Changed
+
+- Desktop app: the fast-scan helper counts as current by its protocol, not
+  the app version, so an update no longer asks for administrator rights to
+  set it up again.
+- Release workflow: signs the installer for the updater and publishes
+  `latest.json` with each release.
+
 ## [0.4.1] — 2026-12-13
 
 Fixes from an external code audit of 0.4.0, and clearer pages after the

@@ -27,7 +27,9 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "publisher": "Hakka",
     "homepage": "https://github.com/Hakka128/diskdrift",
     "icon": [
@@ -39,8 +41,22 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
-        "languages": ["SimpChinese", "English"],
+        "languages": [
+          "SimpChinese",
+          "English"
+        ],
         "installerHooks": "./installer-hooks.nsh"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEUxMEVDMTY2RjE3QTgyRDAKUldUUWducnhac0VPNFkzNkQrWTEyOVN3UlB1K1puTHdZVXFDazA5Zk4wcXI4SzBMMWZVS1cyYWYK",
+      "endpoints": [
+        "https://github.com/Hakka128/diskdrift/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }
