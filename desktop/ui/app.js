@@ -799,7 +799,8 @@ function renderSingle(current, now) {
 
 /**
  * The latest snapshot is the first read another way (fast scan or not), so
- * it is not compared with the earlier ones: show it as it is.
+ * it is not compared with the earlier ones: show it as it is, and that the
+ * next snapshot brings the changes (without going into why).
  */
 function renderMethodChanged(current, now) {
   const latest = current.latest;
@@ -808,7 +809,10 @@ function renderMethodChanged(current, now) {
     when: formatWhen(latest.created_at, now),
   });
   $('hero-title').replaceChildren(t('现在 {size}', { size: formatSize(latest.total_size_bytes) }));
-  $('hero-summary').replaceChildren();
+  $('hero-summary').replaceChildren(
+    el('span', { class: 'mono', text: current.root }),
+    t(' 还比不出变化。再拍一张快照，这里就会列出变大和变小的目录。'),
+  );
 }
 
 /**

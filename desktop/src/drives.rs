@@ -265,9 +265,11 @@ fn tracked_roots(snapshots: &[SnapshotRecord]) -> Vec<RootInfo> {
             let of_root: Vec<&SnapshotRecord> =
                 snapshots.iter().filter(|s| s.root_path == name).collect();
             let latest = *of_root.iter().max_by_key(|s| s.id)?;
+            // Only a snapshot read the same way (volume index or walk) compares.
             let week_before = of_root
                 .iter()
                 .filter(|s| s.created_at_ms <= latest.created_at_ms - WEEK_MS)
+                .filter(|s| s.scan_method == latest.scan_method)
                 .max_by_key(|s| s.created_at_ms);
             Some(RootInfo {
                 root: name.to_string(),
@@ -292,6 +294,17 @@ mod tests {
     const GB: u64 = 1 << 30;
 
     fn save(storage: &mut Storage, root: &str, at: i64, size: u64, volume: Option<(u64, u64)>) {
+        save_read(storage, root, at, size, volume, None);
+    }
+
+    fn save_read(
+        storage: &mut Storage,
+        root: &str,
+        at: i64,
+        size: u64,
+        volume: Option<(u64, u64)>,
+        method: Option<&str>,
+    ) {
         storage
             .save_snapshot_with(
                 &NewSnapshot {
@@ -312,7 +325,7 @@ mod tests {
                 &SnapshotExtras {
                     volume: volume.map(|(total, free)| VolumeSpace { total, free }),
                     large_files: Vec::new(),
-                    scan_method: None,
+                    scan_method: method.map(str::to_string),
                 },
             )
             .unwrap();
@@ -418,6 +431,41 @@ mod tests {
             Some(rfc3339_utc(NOW - 3 * DAY_MS).as_str())
         );
         assert_eq!(e.tracked[0].root, r"E:\Backup");
+    }
+
+    #[test]
+    fn the_7_day_change_compares_snapshots_read_the_same_way() {
+        let space = Some((900 * GB, 500 * GB));
+        let change = |reads: &[(i64, u64, &str)]| {
+            let data = TempDir::new().unwrap();
+            let mut storage = Storage::init(data.path()).unwrap();
+            for &(days_ago, size, method) in reads {
+                save_read(
+                    &mut storage,
+                    r"D:\",
+                    NOW - days_ago * DAY_MS,
+                    size * GB,
+                    space,
+                    Some(method),
+                );
+            }
+            drop(storage);
+            let page = build(
+                data.path(),
+                &[volume("D:\\", None, 900 * GB, 500 * GB)],
+                30,
+                NOW,
+            )
+            .unwrap();
+            page.drives[0].tracked[0].change_7d_bytes
+        };
+        // The first index read after walks: nothing to compare it with.
+        assert_eq!(change(&[(9, 100, "walk"), (0, 83, "index")]), None);
+        // An index read a week earlier compares; the walk before it does not.
+        assert_eq!(
+            change(&[(9, 100, "walk"), (8, 90, "index"), (0, 83, "index")]),
+            Some(-i128::from(7 * GB))
+        );
     }
 
     #[test]

@@ -44,7 +44,8 @@ pub struct SnapshotRow {
     /// RFC3339 UTC.
     pub created_at: String,
     pub total_size_bytes: u64,
-    /// Change from the previous snapshot of the same root; `None` for the first.
+    /// Change from the previous snapshot of the same root; `None` for the
+    /// first, and when the previous one was read another way.
     pub delta_from_previous_bytes: Option<i128>,
     /// The policy would delete this snapshot.
     pub will_remove: bool,
@@ -119,7 +120,9 @@ pub fn list(
         Err(e) => return Err(e),
     };
 
-    // Oldest first to take each delta against its predecessor, then flip.
+    // Oldest first to take each delta against its predecessor, then flip. A
+    // predecessor read another way (volume index or walk) counts differently,
+    // so there is no delta against it, as the comparing pages do.
     let mut items = Vec::new();
     let mut previous: Option<&SnapshotRecord> = None;
     for snapshot in snapshots.iter().filter(|s| s.root_path == root) {
@@ -128,6 +131,7 @@ pub fn list(
             created_at: rfc3339_utc(snapshot.created_at_ms),
             total_size_bytes: snapshot.total_size_u64(),
             delta_from_previous_bytes: previous
+                .filter(|prev| prev.scan_method == snapshot.scan_method)
                 .map(|prev| signed_delta(prev.total_size_u64(), snapshot.total_size_u64())),
             will_remove: removed.contains(&snapshot.id),
         });
@@ -271,7 +275,7 @@ pub fn compact(data_dir: &Path) -> Result<Compacted> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use diskdrift::storage::models::{EntryToWrite, NewSnapshot};
+    use diskdrift::storage::models::{EntryToWrite, NewSnapshot, SnapshotExtras};
     use tempfile::TempDir;
 
     const HOUR_MS: i64 = 3_600_000;
@@ -377,6 +381,52 @@ mod tests {
         assert_eq!(report.snapshots_before, 5);
         assert_eq!(report.snapshots_remove, 1);
         assert_eq!(report.snapshots_keep, 4);
+    }
+
+    #[test]
+    fn no_change_is_shown_against_a_snapshot_read_another_way() {
+        let td = TempDir::new().unwrap();
+        let mut storage = Storage::init(td.path()).unwrap();
+        let mut read = |at: i64, size: u64, method: &str| {
+            storage
+                .save_snapshot_with(
+                    &NewSnapshot {
+                        created_at_ms: at,
+                        root_path: "D".to_string(),
+                        total_size: size,
+                        file_count: 1,
+                        dir_count: 1,
+                        scan_duration_ms: 1,
+                        skipped_count: 0,
+                        entries: vec![EntryToWrite {
+                            path: "D".to_string(),
+                            size,
+                            file_count: 1,
+                            dir_count: 0,
+                        }],
+                    },
+                    &SnapshotExtras {
+                        scan_method: Some(method.to_string()),
+                        ..SnapshotExtras::default()
+                    },
+                )
+                .unwrap();
+        };
+        read(NOW - 2 * DAY_MS, 100, "walk");
+        read(NOW - DAY_MS, 80, "index");
+        read(NOW, 90, "index");
+        drop(storage);
+
+        let list = list(td.path(), Some("D"), policy(7, 30, 365), NOW)
+            .unwrap()
+            .unwrap();
+        let deltas: Vec<Option<i128>> = list
+            .items
+            .iter()
+            .map(|r| r.delta_from_previous_bytes)
+            .collect();
+        // Newest first: +10 against the other index read, none across the switch.
+        assert_eq!(deltas, vec![Some(10), None, None]);
     }
 
     #[test]
