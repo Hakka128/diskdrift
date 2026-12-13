@@ -23,6 +23,7 @@ pub mod json;
 pub mod output;
 pub mod pathutil;
 pub mod retention;
+pub mod rules;
 pub mod scanner;
 pub mod since;
 pub mod snapshot;
