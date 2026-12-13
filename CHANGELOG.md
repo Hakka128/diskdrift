@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-13
+
+Updates from inside the desktop app. No schema change: 0.4.x and 0.5.0 share
+the database. 0.5.0 is the first version that can update itself; earlier
+versions update to it by running its installer.
+
 ### Added
 
 - Desktop app: updates from inside the app. The first-run guide, and the
@@ -15,8 +21,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   bottom; it downloads only when you confirm, is installed only if its
   signature matches the key built into the app, and the app opens again on
   the new version with snapshots and settings kept. This is DiskDrift's
-  first network access, and it is off until you allow it. Versions before
-  this one update by running the new installer once.
+  first network access, and it is off until you allow it.
 
 ### Changed
 
@@ -351,7 +356,8 @@ Initial public release.
 - Local-first: no network, no telemetry, no cloud, no accounts.
 - Excludes its own data directory from scans; never deletes user files.
 
-[Unreleased]: https://github.com/Hakka128/diskdrift/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/Hakka128/diskdrift/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Hakka128/diskdrift/releases/tag/v0.5.0
 [0.4.1]: https://github.com/Hakka128/diskdrift/releases/tag/v0.4.1
 [0.4.0]: https://github.com/Hakka128/diskdrift/releases/tag/v0.4.0
 [0.3.0]: https://github.com/Hakka128/diskdrift/releases/tag/v0.3.0
