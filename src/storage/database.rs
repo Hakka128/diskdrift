@@ -292,6 +292,17 @@ impl Storage {
         Ok(out)
     }
 
+    /// Every root that has a snapshot, as stored, in no particular order.
+    pub fn root_paths(&self) -> Result<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT DISTINCT root_path FROM snapshots")?;
+        let roots = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(roots)
+    }
+
     /// The first snapshot ever stored (by id). `None` if there are none.
     pub fn earliest_snapshot(&self) -> Result<Option<SnapshotRecord>> {
         let sql = format!(
@@ -482,15 +493,24 @@ impl Storage {
     }
 
     /// Windows folders are case-insensitive: ids of every stored spelling of
-    /// `path` that differs only in ASCII case (the exact one included).
+    /// `path` that differs only in letter case, any letters (the exact one
+    /// included). SQLite's `NOCASE` folds ASCII only, so `Été` and `été`
+    /// are matched here, in Rust.
     #[cfg(windows)]
     fn other_case_path_ids(&self, path: &str) -> Result<Vec<i64>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id FROM paths WHERE path = ?1 COLLATE NOCASE ORDER BY id")?;
-        let ids = stmt
-            .query_map([path], |r| r.get::<_, i64>(0))?
-            .collect::<rusqlite::Result<Vec<i64>>>()?;
+            .prepare("SELECT id, path FROM paths WHERE path LIKE ?1 ESCAPE '!' ORDER BY id")?;
+        let rows = stmt.query_map([any_case_pattern(path)], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })?;
+        let mut ids = Vec::new();
+        for row in rows {
+            let (id, stored) = row?;
+            if same_name_any_case(&stored, path) {
+                ids.push(id);
+            }
+        }
         Ok(ids)
     }
 
@@ -544,8 +564,8 @@ impl Storage {
     }
 
     /// Look up an entry treating the path as case-insensitive (NTFS folders are
-    /// case-insensitive). Exact match first; on Windows a `COLLATE NOCASE`
-    /// fallback covers ASCII case (drives, typical folders). If both miss,
+    /// case-insensitive). Exact match first; on Windows then any spelling that
+    /// differs only in letter case, non-ASCII letters too. If both miss,
     /// returns `None` — the directory is not present in that snapshot.
     pub fn get_entry_case_insensitive(
         &self,
@@ -560,12 +580,19 @@ impl Storage {
             let mut stmt = self.conn.prepare(
                 "SELECT p.path, e.size, e.file_count, e.dir_count \
                  FROM entries e JOIN paths p ON p.id = e.path_id \
-                 WHERE e.snapshot_id = ?1 AND p.path = ?2 COLLATE NOCASE LIMIT 1",
+                 WHERE e.snapshot_id = ?1 AND p.path LIKE ?2 ESCAPE '!'",
             )?;
-            let row = stmt
-                .query_row(rusqlite::params![snapshot_id, path], EntryRecord::from_row)
-                .optional()?;
-            Ok(row)
+            let rows = stmt.query_map(
+                rusqlite::params![snapshot_id, any_case_pattern(path)],
+                EntryRecord::from_row,
+            )?;
+            for row in rows {
+                let entry = row?;
+                if same_name_any_case(&entry.path, path) {
+                    return Ok(Some(entry));
+                }
+            }
+            Ok(None)
         }
         #[cfg(not(windows))]
         {
@@ -646,6 +673,32 @@ impl Storage {
         self.conn.execute_batch("VACUUM")?;
         Ok(())
     }
+}
+
+/// A `LIKE` pattern for `path` in any letter case, to narrow the candidates
+/// that [`same_name_any_case`] then decides: SQLite's `LIKE` folds ASCII
+/// case itself, and every other character becomes `_` (any one character).
+/// `!` escapes `LIKE`'s own wildcards.
+#[cfg(windows)]
+fn any_case_pattern(path: &str) -> String {
+    let mut pattern = String::with_capacity(path.len());
+    for c in path.chars() {
+        match c {
+            '%' | '_' | '!' => {
+                pattern.push('!');
+                pattern.push(c);
+            }
+            c if c.is_ascii() => pattern.push(c),
+            _ => pattern.push('_'),
+        }
+    }
+    pattern
+}
+
+/// The same name in any letter case, as Windows folders compare names.
+#[cfg(windows)]
+fn same_name_any_case(a: &str, b: &str) -> bool {
+    a == b || a.to_lowercase() == b.to_lowercase()
 }
 
 /// Remove `paths` rows that no `entries` or `large_files` row references. One
