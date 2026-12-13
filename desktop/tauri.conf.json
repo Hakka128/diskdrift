@@ -51,7 +51,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEUxMEVDMTY2RjE3QTgyRDAKUldUUWducnhac0VPNFkzNkQrWTEyOVN3UlB1K1puTHdZVXFDazA5Zk4wcXI4SzBMMWZVS1cyYWYK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhBN0U3RTJCQjJBMUU4NUUKUldSZTZLR3lLMzUraWhkWGlad2dYM29xSGZSMDh3eGU5L1pTWWxYSzVQcU5xZWp3SXFwdGtkdWcK",
       "endpoints": [
         "https://github.com/Hakka128/diskdrift/releases/latest/download/latest.json"
       ],
