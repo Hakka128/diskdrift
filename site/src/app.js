@@ -3,7 +3,8 @@
 //    from the axis and its big figure counts up by what each bar adds;
 //  - blocks further down rise into place as they scroll into view, and each
 //    ink mark is drawn over its screenshot;
-//  - the two commands type themselves, and their output follows line by line.
+//  - the two commands type themselves, and their output follows line by line;
+//  - the short film starts from the disc on its poster.
 // The movement itself is in styles.css; this file only says when. Someone
 // whose system asks for less motion gets the buttons and none of the movement.
 
@@ -198,6 +199,27 @@ function inkMarks() {
   for (const mark of marks) watcher.observe(mark);
 }
 
+// ── the short film ──
+
+/** The page's own play mark starts the film; from then on the browser's controls are there. */
+function film(frame) {
+  const video = frame.querySelector('video');
+  const button = frame.querySelector('.film-play');
+  const started = () => {
+    video.controls = true;
+    button.hidden = true;
+  };
+  video.addEventListener('play', started);
+  button.addEventListener('click', () => {
+    started();
+    video.focus();
+    // If it cannot start by itself, the controls are showing now.
+    video.play().catch(() => {});
+  });
+  video.controls = false;
+  button.hidden = false;
+}
+
 // ── the commands type themselves ──
 
 function terminal(term) {
@@ -252,6 +274,8 @@ try {
   inkMarks();
   const term = document.querySelector('[data-term]');
   if (term) terminal(term);
+  const reel = document.querySelector('[data-film]');
+  if (reel) film(reel);
   // The page stops waiting for this file after a few seconds (see index.html).
   window.ddReady = true;
 } catch (error) {

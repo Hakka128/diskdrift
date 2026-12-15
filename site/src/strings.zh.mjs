@@ -24,6 +24,14 @@ export default {
 
   shot_open: '查看大图',
 
+  film_title: '<span>45 秒</span><span>看完</span>',
+  film_text:
+    '一段用示例数据拍的短片：磁盘悄悄变满，DiskDrift 告诉你是哪个目录变大了、从哪天开始、现在是谁占着空间、磁盘哪天会满。',
+  film_caption: '45 秒，有配乐。',
+  film_play: '播放短片',
+  film_label: 'DiskDrift 短片：45 秒，用示例数据演示这个应用',
+  film_fallback: '下载短片（MP4）',
+
   since_title: '<span>从哪天</span><span>开始的？</span>',
   since_text:
     '点开任何一个目录，都能看到它在每次快照时的大小。这份示例里，Docker 原本在 21 GB 上下慢慢涨，一周前开始明显加快。图下面的表再往下一层：涨的几乎全是 <span class="mono">wsl</span> 这个目录。',

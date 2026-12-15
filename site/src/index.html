@@ -76,6 +76,27 @@
 <div id="shows">
   <section class="evidence wrap">
     <div class="split">
+      <h2 data-reveal="rise">{{film_title}}</h2>
+      <p data-reveal="rise">{{film_text}}</p>
+    </div>
+    <figure class="shot">
+      <div class="shot-frame film" data-reveal="window" data-film>
+        <video controls playsinline preload="none" width="1920" height="1080"
+               poster="{{base}}assets/film/poster-{{lang}}.webp" aria-label="{{film_label}}">
+          <source src="{{base}}assets/film/diskdrift-film-{{lang}}.mp4" type="video/mp4">
+          <a href="{{base}}assets/film/diskdrift-film-{{lang}}.mp4">{{film_fallback}}</a>
+        </video>
+        <button class="film-play" type="button" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11.5-7z"/></svg>
+          <span class="sr-only">{{film_play}}</span>
+        </button>
+      </div>
+      <figcaption data-reveal="rise">{{film_caption}}</figcaption>
+    </figure>
+  </section>
+
+  <section class="evidence wrap">
+    <div class="split">
       <h2 data-reveal="rise">{{since_title}}</h2>
       <p data-reveal="rise">{{since_text}}</p>
     </div>

@@ -323,6 +323,37 @@ h3 { font: 700 1.5rem / 1.25 var(--font-serif); }
 .shot figcaption a { margin-left: 6px; text-decoration-thickness: 1px; text-underline-offset: 4px; }
 .shot figcaption a:hover { color: var(--ink); }
 
+/* The short film. Its poster is the film's own opening: a paper disc inside an
+   ink ring. The play mark sits in that disc (the percentages are the disc's
+   centre in the frame), and the whole picture starts the film. */
+.film { aspect-ratio: 16 / 9; background: #D4714D; }
+.film video { width: 100%; height: 100%; }
+.film-play {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+.film-play[hidden] { display: none; }
+.film-play svg {
+  position: absolute;
+  left: 50.3%;
+  top: 38.6%;
+  width: 7%;
+  height: auto;
+  aspect-ratio: 1;
+  fill: currentColor;
+  transform: translate(-50%, -50%);
+  transition: transform 0.25s var(--ease);
+}
+.film-play:hover svg, .film-play:focus-visible svg { transform: translate(-50%, -50%) scale(1.16); }
+.film-play:focus-visible { outline: 3px solid var(--ink); outline-offset: -7px; border-radius: 12px; }
+
 /* The ink mark: one pen stroke that points at the figure the section is about. */
 .ink {
   position: absolute;
