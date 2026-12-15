@@ -318,6 +318,10 @@ function renderTreemap() {
         tile.classList.add('tile-small');
         parts.push(el('span', { class: 'tile-name', text: item.name }));
       }
+      // Without text it needs no padding, which would make it wider than its
+      // share and push it over the edge; nor room for a gap when it is thin.
+      if (parts.length === 0) tile.classList.add('tile-bare');
+      if (w < 6 || h < 6) tile.classList.add('tile-thin');
       // A tile without a change gets no line for it.
       tile.append(...parts.filter(Boolean));
 
