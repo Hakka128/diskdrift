@@ -11,6 +11,8 @@ Disk analyzers tell you what's big.
 
 </div>
 
+**Website:** [hakka128.github.io/diskdrift](https://hakka128.github.io/diskdrift/)
+
 **Documentation:** English | [简体中文](docs/README.zh-CN.md)
 
 ---

@@ -3,7 +3,7 @@
 普通磁盘分析工具告诉你现在什么最大；DiskDrift 记录目录大小随时间的变化，告诉你什么变大了。
 
 > v0.5.0 · Windows x86_64
-> [English README](../README.md)
+> [官网](https://hakka128.github.io/diskdrift/zh/) · [English README](../README.md)
 
 DiskDrift 有两种用法：
 
