@@ -80,11 +80,6 @@ pub(crate) fn volume_device(path: &Path) -> io::Result<OsString> {
     Ok(OsString::from_wide(&units))
 }
 
-/// The MFT record number of a directory.
-pub(crate) fn record_of(dir: &Path) -> io::Result<usize> {
-    Ok(ref_record(file_reference(dir)?) as usize)
-}
-
 pub(crate) fn file_reference(dir: &Path) -> io::Result<u64> {
     let f = OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES)
@@ -270,10 +265,10 @@ fn mft_layout(vol: &mut File, v: &VolumeData) -> io::Result<(Vec<Run>, u64)> {
     Ok((runs, size))
 }
 
-/// The parsed MFT of the volume holding `root`, and `root`'s record number.
+/// The parsed MFT of the volume holding `root`, and `root`'s file reference.
 pub(crate) struct Volume {
     pub records: Records,
-    pub root_rec: usize,
+    pub root: u64,
 }
 
 pub(crate) fn read(
@@ -282,9 +277,9 @@ pub(crate) fn read(
     cancel: Option<&AtomicBool>,
 ) -> io::Result<Volume> {
     let device = volume_device(root)?;
-    let root_rec = record_of(root)?;
+    let root = file_reference(root)?;
     let records = read_device(&device, on_progress, cancel)?;
-    Ok(Volume { records, root_rec })
+    Ok(Volume { records, root })
 }
 
 /// The parsed MFT of the volume whose device path is `device`

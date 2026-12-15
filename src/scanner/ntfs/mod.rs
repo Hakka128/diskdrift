@@ -182,6 +182,14 @@ fn tree_options<'a>(opts: &IndexOptions<'a>, root_rec: usize) -> tree::TreeOptio
     }
 }
 
+#[cfg(windows)]
+fn not_in_the_index() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::NotFound,
+        "the root is not in the volume index",
+    )
+}
+
 /// Read the volume holding the root and scan the root from it.
 #[cfg(windows)]
 pub(crate) fn scan(
@@ -190,7 +198,11 @@ pub(crate) fn scan(
 ) -> io::Result<ScanResult> {
     let started = std::time::Instant::now();
     let vol = volume::read(opts.root, on_progress, opts.cancel)?;
-    let built = tree::build(&vol.records, &tree_options(opts, vol.root_rec))?;
+    let root_rec = vol
+        .records
+        .directory(vol.root)
+        .ok_or_else(not_in_the_index)?;
+    let built = tree::build(&vol.records, &tree_options(opts, root_rec))?;
     Ok(result(opts, built, vol.records.torn, started.elapsed()))
 }
 
@@ -217,7 +229,10 @@ pub(crate) fn scan_with_index(
             "the root is not on the volume this index was read from",
         ));
     }
-    let root_rec = volume::record_of(opts.root)?;
+    let root_rec = index
+        .records
+        .directory(volume::file_reference(opts.root)?)
+        .ok_or_else(not_in_the_index)?;
     let built = tree::build_in(
         &index.records,
         &tree_options(opts, root_rec),

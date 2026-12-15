@@ -77,6 +77,16 @@ impl Records {
         self.flags.len()
     }
 
+    /// The record of the directory with this file reference. A record number
+    /// alone is not enough: Windows gives the number of a deleted directory
+    /// to the next file made, with another sequence number.
+    pub(crate) fn directory(&self, reference: u64) -> Option<usize> {
+        let no = usize::try_from(ref_record(reference)).ok()?;
+        let same = self.seq.get(no) == Some(&ref_seq(reference))
+            && self.flags[no] & (F_IN_USE | F_DIR) == F_IN_USE | F_DIR;
+        same.then_some(no)
+    }
+
     pub(crate) fn name(&self, n: &NameRef) -> &str {
         let start = n.start as usize;
         &self.arena[start..start + n.len as usize]
@@ -911,6 +921,15 @@ mod tests {
         let root = PathBuf::from("C:\\x");
         assert!(build(&volume(), &opts(&root, 50)).is_err(), "a file");
         assert!(build(&volume(), &opts(&root, 63)).is_err(), "unused record");
+    }
+
+    #[test]
+    fn a_reused_record_is_another_directory() {
+        let r = volume();
+        assert_eq!(r.directory((3 << 48) | 41), Some(41));
+        assert_eq!(r.directory((4 << 48) | 41), None, "made after the read");
+        assert_eq!(r.directory((1 << 48) | 50), None, "a file");
+        assert_eq!(r.directory((1 << 48) | 9_999), None, "past the end");
     }
 
     #[test]
