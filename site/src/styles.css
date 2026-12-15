@@ -1,0 +1,640 @@
+/* DiskDrift's website. System fonts only and no outside files, like the app:
+   the page fetches nothing from anywhere else.
+
+   Three grounds, taken from the app and its opening animation:
+   terracotta is DiskDrift speaking, paper is the app showing what it found,
+   and the app's night ground carries what it promises. */
+
+:root {
+  --terracotta: #D6734F;
+  --paper: #F8F6F0;
+  --card: #FDFCF9;
+  --track: #EDEAE1;
+  --ink: #181716;
+  --ink-2: #45433D;
+  --ink-3: #69665E;
+  --ink-hover: #32302D;
+  --line: #E3E0D6;
+  --line-soft: #EAE7DE;
+  --control-line: #D2CFC4;
+  --grow-text: #AD4F2F;
+  --grow-bar: #D6734F;
+  --shrink: #33638F;
+  --night: #1B1A18;
+  --night-ink: #EEEBE3;
+  --night-ink-2: #BEBAAF;
+  --night-line: #35322E;
+
+  --font-body: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+  --font-serif: Georgia, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', STSong, SimSun, serif;
+  --font-mono: 'Cascadia Mono', Consolas, 'SF Mono', Menlo, monospace;
+
+  --gutter: clamp(20px, 5vw, 56px);
+  /* Everything that moves arrives fast and settles slowly. */
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  color-scheme: light;
+  --section: clamp(72px, 10vw, 144px);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; scroll-behavior: smooth; }
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 17px/1.6 var(--font-body);
+}
+.lang-zh body { line-height: 1.8; }
+
+h1, h2, h3, p, ol, ul, figure, pre { margin: 0; }
+img, svg { display: block; }
+a { color: inherit; }
+::selection { background: var(--ink); color: var(--paper); }
+:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 2px; }
+
+.wrap { max-width: calc(1200px + 2 * var(--gutter)); margin-inline: auto; padding-inline: var(--gutter); }
+.mono { font-family: var(--font-mono); font-size: 0.92em; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.skip { position: absolute; left: 12px; top: -80px; z-index: 10; padding: 10px 16px; background: var(--ink); color: var(--card); border-radius: 8px; }
+.skip:focus { top: 12px; }
+
+/* ── type ──────────────────────────────────────────────────────────── */
+
+.display {
+  font: 700 clamp(2.75rem, 8.6vw, 7.5rem) / 0.98 var(--font-serif);
+  letter-spacing: -0.025em;
+  font-variant-numeric: lining-nums;
+  text-wrap: balance;
+}
+.lang-zh .display { font-size: clamp(2.25rem, 6.8vw, 5.75rem); line-height: 1.16; letter-spacing: 0; }
+/* On a short screen the first heading gives way, so the app window still shows under it. */
+.hero .display { font-size: clamp(2.75rem, min(8.6vw, 14vh), 7.5rem); }
+.lang-zh .hero .display { font-size: clamp(2.25rem, min(6.8vw, 11vh), 5.75rem); }
+
+h2 {
+  font: 700 clamp(2rem, 4.4vw, 3.5rem) / 1.06 var(--font-serif);
+  letter-spacing: -0.015em;
+  font-variant-numeric: lining-nums;
+  text-wrap: balance;
+}
+.lang-zh h2 { line-height: 1.25; letter-spacing: 0; text-wrap: wrap; }
+/* A phrase of a Chinese heading: lines break between phrases, not inside one. */
+h2 > span { display: inline-block; }
+
+h3 { font: 700 1.5rem / 1.25 var(--font-serif); }
+
+/* ── buttons and links ─────────────────────────────────────────────── */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 0.18s, transform 0.18s var(--ease);
+}
+.btn:active { transform: scale(0.97); }
+.btn-ink { background: var(--ink); color: var(--card); }
+.btn-ink:hover { background: var(--ink-hover); }
+.btn-outline { border: 1.5px solid var(--ink); }
+.btn-outline:hover { background: rgba(24, 23, 22, 0.08); }
+.btn-large { min-height: 56px; padding: 0 26px; border-radius: 12px; font-size: 17px; }
+.btn:focus-visible { outline-color: var(--ink); border-radius: 12px; }
+
+.text-link { text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.text-link:hover { text-decoration-thickness: 2px; }
+
+.cta { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 28px; }
+
+/* ── masthead (terracotta) ─────────────────────────────────────────── */
+
+.masthead { background: var(--terracotta); }
+.masthead-row { display: flex; align-items: center; gap: 12px 28px; padding-block: 20px; }
+
+.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; margin-right: auto; }
+.wordmark { font: 700 1.4375rem / 1 var(--font-serif); letter-spacing: -0.01em; }
+.mark-ring { fill: none; stroke: var(--ink); stroke-width: 3; }
+/* On terracotta the dot is paper, as in the app's opening animation. */
+.mark-dot { fill: var(--paper); transform-box: fill-box; transform-origin: center; transition: transform 0.6s var(--ease); }
+/* Under the pointer the dot slides back into the ring, and drifts out again after. */
+.brand:hover .mark-dot { transform: translate(-10px, 10px) scale(0.82); }
+
+.sections { display: flex; gap: 26px; font-size: 15px; white-space: nowrap; }
+/* The underline is drawn from the left. */
+.sections a, .other-lang {
+  padding-block: 4px;
+  text-decoration: none;
+  background: linear-gradient(currentColor, currentColor) 0 100% / 0 1.5px no-repeat;
+  transition: background-size 0.3s var(--ease);
+}
+.sections a:hover, .other-lang:hover, .sections a:focus-visible, .other-lang:focus-visible { background-size: 100% 1.5px; }
+.other-lang { font-size: 15px; font-weight: 600; white-space: nowrap; }
+
+/* ── hero ──────────────────────────────────────────────────────────── */
+
+/* Terracotta down to partway through the app window, paper below it. */
+/* It also covers the header's last pixel row: two boxes of one colour can show
+   a hairline between them when the screen's scale is not a whole number. */
+.hero {
+  --overlap: clamp(150px, 26vw, 360px);
+  margin-top: -1px;
+  padding-top: clamp(28px, min(6vw, 7vh), 88px);
+  padding-bottom: clamp(48px, 7vw, 96px);
+  background: linear-gradient(var(--paper), var(--paper)) bottom / 100% var(--overlap) no-repeat var(--terracotta);
+}
+.lede { margin-top: clamp(22px, 3vw, 36px); max-width: 33em; font-size: clamp(1.125rem, 1.75vw, 1.4375rem); line-height: 1.5; }
+.lang-zh .lede { line-height: 1.7; max-width: 30em; }
+.hero .cta { margin-top: clamp(26px, 3.4vw, 40px); }
+.cta-note { margin-top: 16px; font-size: 15px; }
+
+.window {
+  margin-top: clamp(40px, min(6.5vw, 8vh), 84px);
+  background: var(--paper);
+  border: 1px solid rgba(24, 23, 22, 0.2);
+  border-radius: 12px;
+  box-shadow: 0 44px 80px -44px rgba(24, 23, 22, 0.55), 0 2px 8px rgba(24, 23, 22, 0.08);
+  overflow: hidden;
+}
+.window-bar { display: flex; justify-content: flex-end; height: 36px; }
+.window-bar svg { fill: none; stroke: var(--ink); stroke-width: 1; }
+.window-caption { margin-top: 18px; font-size: 15px; color: var(--ink-3); }
+
+/* ── the app's overview page, as it is in desktop/ui/styles.css ─────── */
+
+.app {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  padding: 8px clamp(16px, 3vw, 36px) clamp(20px, 2.6vw, 30px);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.app-body { display: flex; flex-direction: column; gap: 28px; }
+.app-mono { font-family: var(--font-mono); }
+.app-quiet { font-size: 13px; color: var(--ink-3); }
+.app-grow { color: var(--grow-text); }
+.app-shrink { color: var(--shrink); }
+.app-num { font-size: 13px; font-variant-numeric: tabular-nums; }
+
+.app-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.app-toolbar-right { margin-left: auto; }
+.app-root {
+  min-height: 44px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--control-line);
+  border-radius: 10px;
+  background: var(--card);
+  font-size: 13px;
+}
+.app-segmented { position: relative; display: flex; border: 1px solid var(--control-line); border-radius: 10px; overflow: hidden; background: var(--card); }
+.app-segmented button {
+  position: relative;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.2s;
+}
+.app-segmented button:hover { background: var(--paper); }
+.app-segmented button[aria-pressed="true"] { background: var(--ink); color: var(--card); font-weight: 600; }
+.app-segmented button:focus-visible { outline: 2px solid var(--grow-text); outline-offset: -3px; border-radius: 8px; }
+/* With the script the dark ground is one piece, and it slides to the button that was pressed. */
+.app-segmented.has-thumb::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: var(--thumb-w);
+  transform: translateX(var(--thumb-x));
+  background: var(--ink);
+  transition: transform 0.34s var(--ease), width 0.34s var(--ease);
+}
+.app-segmented.has-thumb button[aria-pressed="true"] { background: transparent; }
+
+.app-hero { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 24px 48px; }
+.app-hero-text { flex: 1 1 380px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.app-title {
+  font: 600 clamp(40px, 5cqi, 60px) / 1.1 var(--font-serif);
+  font-variant-numeric: lining-nums;
+}
+.app-summary { font-size: 15px; color: var(--ink-2); text-wrap: pretty; overflow-wrap: anywhere; }
+.app-summary .app-mono { font-size: 14px; }
+.app-summary strong { font-weight: 600; color: var(--ink); }
+
+.app-chart-block { flex: 1 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.app-chart { display: flex; }
+.app-chart-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; }
+.app-chart-value, .app-chart-label { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--ink-3); }
+.app-chart-value.app-grow { color: var(--grow-text); }
+.app-chart-value.app-shrink { color: var(--shrink); }
+.app-chart-up { width: 100%; height: var(--up); display: flex; align-items: flex-end; justify-content: center; border-bottom: 1px solid var(--ink); }
+.app-chart-down { width: 100%; height: var(--down); display: flex; align-items: flex-start; justify-content: center; }
+.app-chart-bar { width: min(26px, 64%); }
+.app-chart-bar.app-grow { background: var(--grow-bar); }
+.app-chart-bar.app-shrink { background: var(--shrink); }
+/* Fourteen columns on a phone: label every other one, counting back from today. */
+/* "Yesterday" is wider than one of fourteen columns. */
+.app[data-lang="en"] .app-chart.is-dense .app-chart-col:nth-last-child(2) .app-chart-label { visibility: hidden; }
+@container (max-width: 560px) {
+  .app-chart.is-dense .app-chart-col:nth-last-child(even) .app-chart-value,
+  .app-chart.is-dense .app-chart-col:nth-last-child(even) .app-chart-label { visibility: hidden; }
+}
+
+.app-tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr)); gap: 24px; align-items: start; }
+.app-card { min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.app-card-head { padding: 16px 16px 8px; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
+.app-card-title { font: 600 18px / 1.5 var(--font-serif); }
+
+.app-t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13.5px; table-layout: fixed; }
+.app-t th, .app-t td { padding: 11px 12px; border-bottom: 1px solid var(--line-soft); }
+.app-t tbody tr:last-child th, .app-t tbody tr:last-child td { border-bottom: 0; }
+.app-t thead th { font-size: 12px; font-weight: 600; color: var(--ink-3); text-align: right; }
+.app-t thead .app-col-dir { width: 43%; text-align: left; }
+.app-t thead .app-col-size { width: 18%; }
+.app-t thead .app-col-delta { width: 21%; }
+.app-t tbody th { text-align: left; font-weight: 600; }
+.app-t tbody td { text-align: right; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.app-t tbody td.app-delta { font-weight: 700; }
+.app-t tbody td.app-delta.app-grow { color: var(--grow-text); }
+.app-t tbody td.app-delta.app-shrink { color: var(--shrink); }
+.app-dir { display: flex; flex-direction: column; gap: 6px; }
+.app-dir-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-track { height: 4px; background: var(--track); }
+.app-fill { height: 4px; }
+.app-fill.app-grow { background: var(--grow-bar); }
+.app-fill.app-shrink { background: var(--shrink); }
+@container (max-width: 420px) {
+  .app-t th, .app-t td { padding-inline: 8px; }
+  .app-t { font-size: 12.5px; }
+}
+
+.app-foot { padding-top: 16px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 6px 28px; font-size: 13px; color: var(--ink-2); }
+
+/* ── what it shows (paper) ─────────────────────────────────────────── */
+
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: 20px clamp(32px, 6vw, 96px);
+  align-items: end;
+}
+.split-top { align-items: start; }
+.split > p, .cli-text > p {
+  max-width: 34em;
+  font-size: clamp(1.0625rem, 1.5vw, 1.25rem);
+  line-height: 1.6;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+.lang-zh .split > p, .lang-zh .cli-text > p { line-height: 1.8; }
+
+.evidence { padding-top: var(--section); }
+.evidence:first-child { padding-top: clamp(40px, 6vw, 80px); }
+
+.shot { margin-top: clamp(28px, 4.5vw, 60px); }
+.shot-frame {
+  position: relative;
+  display: block;
+  border: 1px solid var(--control-line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--paper);
+  box-shadow: 0 36px 64px -44px rgba(24, 23, 22, 0.4);
+}
+.shot-frame img { width: 100%; height: auto; }
+.shot figcaption { margin-top: 14px; font-size: 15px; color: var(--ink-3); }
+.shot figcaption a { margin-left: 6px; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.shot figcaption a:hover { color: var(--ink); }
+
+/* The short film. Its poster is the film's own opening: a paper disc inside an
+   ink ring. The play mark sits in that disc (the percentages are the disc's
+   centre in the frame), and the whole picture starts the film. */
+.film { aspect-ratio: 16 / 9; background: #D4714D; }
+.film video { width: 100%; height: 100%; }
+.film-play {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+.film-play[hidden] { display: none; }
+.film-play svg {
+  position: absolute;
+  left: 50.3%;
+  top: 38.6%;
+  width: 7%;
+  height: auto;
+  aspect-ratio: 1;
+  fill: currentColor;
+  transform: translate(-50%, -50%);
+  transition: transform 0.25s var(--ease);
+}
+.film-play:hover svg, .film-play:focus-visible svg { transform: translate(-50%, -50%) scale(1.16); }
+.film-play:focus-visible { outline: 3px solid var(--ink); outline-offset: -7px; border-radius: 12px; }
+
+/* The ink mark: one pen stroke that points at the figure the section is about. */
+.ink {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 3.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.js .ink path { stroke-dasharray: 1 2; stroke-dashoffset: 1.02; opacity: 0; }
+.js .ink.is-drawn path { stroke-dashoffset: 0; opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .js .ink.is-drawn path { transition: stroke-dashoffset 0.75s cubic-bezier(0.3, 0.7, 0.2, 1) 0.2s, opacity 0.01s 0.2s; }
+}
+
+/* ── how it works ──────────────────────────────────────────────────── */
+
+.how { margin-top: var(--section); padding-block: var(--section); background: var(--track); }
+.steps {
+  list-style: none;
+  margin-top: clamp(40px, 6vw, 80px);
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 40px clamp(24px, 4vw, 56px);
+  counter-reset: step;
+}
+.steps li { position: relative; counter-increment: step; padding-top: 24px; }
+.steps li::after { content: ''; position: absolute; inset: 0 0 auto; height: 2px; background: var(--ink); transform-origin: 0 50%; }
+.steps li::before {
+  content: counter(step);
+  display: block;
+  margin-bottom: 18px;
+  font: 700 3.5rem / 1 var(--font-serif);
+  font-variant-numeric: lining-nums;
+  color: var(--grow-text);
+}
+.steps p { margin-top: 10px; color: var(--ink-2); }
+
+/* ── what stays on the computer (night) ────────────────────────────── */
+
+.keep { padding-block: var(--section); background: var(--night); color: var(--night-ink); }
+.promises { list-style: none; padding: 0; }
+.promises li {
+  padding-block: clamp(18px, 2.2vw, 26px);
+  border-top: 1px solid var(--night-line);
+  font: 400 clamp(1.1875rem, 2.1vw, 1.625rem) / 1.4 var(--font-serif);
+  text-wrap: pretty;
+}
+.lang-zh .promises li { line-height: 1.6; }
+.promises li:first-child { padding-top: 0; border-top: 0; }
+.promises a { text-decoration-thickness: 1px; text-underline-offset: 5px; }
+
+/* ── command line ──────────────────────────────────────────────────── */
+
+.cli { padding-top: var(--section); }
+.cli-text > p { margin-top: 20px; }
+.cli-text .cta { margin-top: 28px; }
+.term {
+  min-width: 0;
+  padding: clamp(18px, 2.4vw, 28px);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font: 13.5px/1.55 var(--font-mono);
+  overflow-x: auto;
+}
+.term code { font: inherit; }
+.term b { font-weight: 700; }
+.term-ps { color: var(--ink-3); }
+
+/* ── questions ─────────────────────────────────────────────────────── */
+
+.faq { padding-block: var(--section); }
+.answers { border-bottom: 1px solid var(--line); }
+.answers details { border-top: 1px solid var(--line); }
+.answers summary {
+  position: relative;
+  padding: 20px 44px 20px 0;
+  list-style: none;
+  font-size: 1.1875rem;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+.answers summary::-webkit-details-marker { display: none; }
+/* A plus that becomes a minus when the answer is open. */
+.answers summary::after {
+  content: '';
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  margin-top: -8px;
+  background:
+    linear-gradient(var(--ink), var(--ink)) center / 100% 2px no-repeat,
+    linear-gradient(var(--ink), var(--ink)) center / 2px 100% no-repeat;
+  transition: background-size 0.3s var(--ease), transform 0.3s var(--ease);
+}
+.answers details[open] summary::after { background-size: 100% 2px, 2px 0; transform: rotate(180deg); }
+.answers summary:hover { color: var(--grow-text); }
+.answers details p { max-width: 38em; padding: 0 44px 24px 0; color: var(--ink-2); }
+
+/* ── download and footer (terracotta) ──────────────────────────────── */
+
+.get { padding-block: var(--section) clamp(48px, 6vw, 80px); background: var(--terracotta); }
+.display-end { font-size: clamp(2.5rem, 7vw, 6rem); }
+.lang-zh .display-end { font-size: clamp(2.25rem, 6vw, 5rem); }
+.get-grid {
+  margin-top: clamp(40px, 6vw, 80px);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 48px clamp(32px, 6vw, 96px);
+}
+.get-item { display: flex; flex-direction: column; align-items: flex-start; }
+.get-item h3 { font-size: 1.75rem; }
+.get-item > p { margin-top: 10px; max-width: 28em; }
+.get-item .btn { margin-top: 24px; }
+.get-item .file { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 14px; overflow-wrap: anywhere; }
+.get-note { margin-top: 14px; max-width: 46em; font-size: 15px; }
+.get-grid + .get-note { margin-top: clamp(40px, 5vw, 64px); }
+.get a:not(.btn), .foot a { text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.get a:not(.btn):hover, .foot a:hover { text-decoration-thickness: 2px; }
+
+.foot { margin-top: -1px; background: var(--terracotta); font-size: 15px; }
+.foot-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px 40px;
+  padding-block: 26px 40px;
+  border-top: 1px solid rgba(24, 23, 22, 0.4);
+}
+.foot nav { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+
+/* ── movement ──────────────────────────────────────────────────────── */
+
+/* Four kinds, and each thing on the page moves once:
+   blocks rise into place; figures grow from their baseline, as a disk does;
+   ink is drawn over a screenshot; and the dot of the mark drifts off its ring.
+   What waits for the script is hidden only under .js, which the page takes
+   away again if the script does not arrive. */
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  /* Arrival: the dot drifts, the words rise, the window comes up after them. */
+  .masthead .mark-dot { animation: drift 0.9s var(--ease) 0.3s backwards; }
+  .hero .display, .hero .lede, .hero .cta, .hero .cta-note, .hero .window-caption { animation: rise 0.9s var(--ease) both; }
+  .hero .lede { animation-delay: 0.09s; }
+  .hero .cta { animation-delay: 0.18s; }
+  .hero .cta-note { animation-delay: 0.25s; }
+  .hero .window { animation: window-in 1.1s var(--ease) 0.28s both; }
+  .hero .window-caption { animation-delay: 0.7s; }
+  @keyframes drift { from { transform: translate(-10px, 10px) scale(0.82); } }
+  @keyframes rise { from { opacity: 0; transform: translateY(18px); } }
+  @keyframes window-in { from { opacity: 0; transform: translateY(48px); } }
+  @keyframes appear { from { opacity: 0; } }
+
+  /* The overview before it has played: an empty chart, and a figure at nought. */
+  .js .app:not(.is-live) .app-chart-bar { transform: scaleY(0); }
+  .js .app:not(.is-live) .app-chart-value { opacity: 0; }
+  .js .app:not(.is-live) .app-fill { transform: scaleX(0); }
+  .js .app:not(.is-live) [data-count] { position: relative; display: inline-block; color: transparent; }
+  .js .app:not(.is-live) [data-count]::before {
+    content: attr(data-zero);
+    position: absolute;
+    inset: 0 auto auto 0;
+    color: var(--grow-text);
+    white-space: nowrap;
+  }
+
+  /* Playing: each bar grows from the axis in the order of its day, and the
+     script counts the figure up by what each bar adds. --start, --step and
+     --bar are set by the script: slow the first time, quick after a button. */
+  .app-chart-bar { transform-origin: 50% 100%; }
+  .app-chart-down .app-chart-bar { transform-origin: 50% 0; }
+  .app-fill { transform-origin: 0 50%; }
+  .app.is-live .app-chart-bar {
+    animation: bar-grow var(--bar, 0.5s) var(--ease) calc(var(--start, 0ms) + var(--i, 0) * var(--step, 32ms)) both;
+  }
+  .app.is-live .app-chart-value {
+    animation: appear 0.3s linear calc(var(--start, 0ms) + var(--i, 0) * var(--step, 32ms) + var(--bar, 0.5s) * 0.35) both;
+  }
+  .app.is-live .app-fill { animation: fill-grow 0.7s var(--ease) calc(var(--start, 0ms) + 120ms + var(--row, 0) * 50ms) both; }
+  /* After a button, the words and rows that changed come in softly. */
+  .app.is-live:not(.is-first) .app-hero-text > .app-quiet,
+  .app.is-live:not(.is-first) .app-summary,
+  .app.is-live:not(.is-first) .app-chart-block > .app-quiet,
+  .app.is-live:not(.is-first) .app-card-head .app-num { animation: appear 0.35s linear both; }
+  .app.is-live:not(.is-first) .app-t tbody tr { animation: appear 0.3s linear calc(var(--row, 0) * 30ms) both; }
+  @keyframes bar-grow { from { transform: scaleY(0); } }
+  @keyframes fill-grow { from { transform: scaleX(0); } }
+
+  /* Further down, blocks rise as they scroll into view. --wait spaces out
+     the ones that arrive together. */
+  .js [data-reveal="rise"]:not(.is-in) { opacity: 0; transform: translateY(20px); }
+  .js [data-reveal="window"]:not(.is-in) { opacity: 0; transform: translateY(40px); }
+  .js [data-reveal="rise"].is-in { transition: opacity 0.6s linear var(--wait, 0ms), transform 0.9s var(--ease) var(--wait, 0ms); }
+  .js [data-reveal="window"].is-in { transition: opacity 0.7s linear var(--wait, 0ms), transform 1.1s var(--ease) var(--wait, 0ms); }
+
+  /* The three steps are a sequence: each rule is drawn, then its step rises. */
+  .js [data-reveal="step"]:not(.is-in)::after { transform: scaleX(0); }
+  .js [data-reveal="step"]:not(.is-in)::before,
+  .js [data-reveal="step"]:not(.is-in) > * { opacity: 0; transform: translateY(16px); }
+  .js [data-reveal="step"].is-in::after { transition: transform 0.9s var(--ease) calc(var(--wait, 0ms) * 2); }
+  .js [data-reveal="step"].is-in::before,
+  .js [data-reveal="step"].is-in > * {
+    transition: opacity 0.6s linear calc(var(--wait, 0ms) * 2 + 0.2s), transform 0.9s var(--ease) calc(var(--wait, 0ms) * 2 + 0.2s);
+  }
+
+  /* The commands type themselves and their output follows, line by line.
+     Every line is in the page from the start; it is only shown in turn. */
+  .js .term.is-armed .term-line { opacity: 0; }
+  .js .term.is-armed .term-cmd { position: relative; display: inline-block; }
+  .js .term.is-armed .term-typed { display: inline-block; clip-path: inset(0 100% 0 0); }
+  .js .term.is-armed .term-caret { position: absolute; left: 0; top: 0.1em; width: 0.6em; height: 1.25em; background: var(--ink); opacity: 0; }
+  .js .term.is-typing .term-line { animation: show 1ms linear var(--at, 0ms) both; }
+  .js .term.is-typing .term-typed {
+    animation-name: type;
+    animation-duration: var(--type);
+    animation-timing-function: steps(var(--n), end);
+    animation-delay: var(--from);
+    animation-fill-mode: both;
+  }
+  .js .term.is-typing .term-caret {
+    animation-name: type-caret, caret-on;
+    animation-duration: var(--type), calc(var(--type) + 0.5s);
+    animation-timing-function: steps(var(--n), end), linear;
+    animation-delay: var(--from), calc(var(--from) - 0.24s);
+    animation-fill-mode: both, none;
+  }
+  @keyframes show { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes type { to { clip-path: inset(0); } }
+  @keyframes type-caret { to { left: 100%; } }
+  @keyframes caret-on { from, to { opacity: 1; } }
+
+  /* An answer opens and closes at its own height, where the browser can do that. */
+  @supports selector(::details-content) and (interpolate-size: allow-keywords) {
+    .answers details { interpolate-size: allow-keywords; }
+    .answers details::details-content {
+      height: 0;
+      overflow: clip;
+      opacity: 0;
+      transition: height 0.4s var(--ease), opacity 0.3s linear, content-visibility 0.4s allow-discrete;
+    }
+    .answers details[open]::details-content { height: auto; opacity: 1; }
+  }
+}
+
+/* Asked for less motion: nothing above applies, and what is left does not travel. */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition-duration: 1ms !important; transition-delay: 0s !important; }
+}
+
+/* ── narrower screens ──────────────────────────────────────────────── */
+
+@media (max-width: 1020px) {
+  .sections { display: none; }
+}
+@media (max-width: 820px) {
+  .split { grid-template-columns: minmax(0, 1fr); align-items: start; }
+  .steps { grid-template-columns: minmax(0, 1fr); }
+  .get-grid { grid-template-columns: minmax(0, 1fr); }
+  .ink { stroke-width: 5; }
+}
+@media (max-width: 520px) {
+  body { font-size: 16px; }
+  /* The hero's own download button is one thumb away. */
+  .masthead .btn { display: none; }
+  /* Too narrow for the line as written: let the heading find its own break. */
+  .lang-en .hero .display br { display: none; }
+  .hero .btn-large, .get-item .btn { width: 100%; }
+  .window { margin-inline: calc(var(--gutter) * -0.4); }
+  .app-toolbar-right { display: none; }
+  .app-root { display: none; }
+  .app-segmented { width: 100%; }
+  .app-segmented button { flex: 1; padding: 0 8px; }
+}
