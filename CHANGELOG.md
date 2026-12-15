@@ -6,8 +6,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Backend: paged directory, file, cleanup candidate and history queries and
+  a bounded space summary. Fast scans can resume from an existing NTFS USN
+  journal. See [the backend notes](docs/backend-index.md) before opening a
+  shared database with this version.
+- Library: `rules` explains matches against a Windows file subset of Winapp2
+  and CleanerML. The [rule import example](docs/rules.md) reports unsupported
+  entries without scanning the machine.
+
 ### Fixed
 
+- Fast scans now read USN change reasons from the correct field, flag
+  older helpers for reauthorization and keep the same checkpoint lookup
+  after a case-only root rename. Incremental scans preserve cached summaries
+  for unchanged directories. Hiding the window in the tray retains direct
+  file summaries and releases temporary query pages.
 - Release workflow: the command-line tool's Windows download is a real zip.
   Up to 0.4.1 it was a tar file named `.zip`, which File Explorer and
   PowerShell cannot open; the 0.5.0 zip was repackaged from the same

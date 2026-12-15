@@ -173,12 +173,21 @@ pub fn merge_children_deltas(
     let before = storage.get_direct_children(before_id, scope)?;
     let after = storage.get_direct_children(after_id, scope)?;
 
+    Ok(children_deltas(&before, &after, scope))
+}
+
+/// Compare already fetched rows without reading the current generation twice.
+pub fn children_deltas(
+    before: &[crate::storage::models::EntryRecord],
+    after: &[crate::storage::models::EntryRecord],
+    scope: &str,
+) -> Vec<DiffEntry> {
     // path → (before_size·present, after_size·present).
     let mut sizes: BTreeMap<String, (Option<u64>, Option<u64>)> = BTreeMap::new();
-    for e in &before {
+    for e in before {
         sizes.insert(e.path.clone(), (Some(e.size), None));
     }
-    for e in &after {
+    for e in after {
         match sizes.entry(e.path.clone()) {
             std::collections::btree_map::Entry::Occupied(mut occ) => occ.get_mut().1 = Some(e.size),
             std::collections::btree_map::Entry::Vacant(vac) => {
@@ -224,7 +233,7 @@ pub fn merge_children_deltas(
         // more-impactful first; deterministic tie-break by path
         ay.cmp(&ax).then_with(|| x.path.cmp(&y.path))
     });
-    Ok(out)
+    out
 }
 
 /// Windows folders are case-insensitive, so a directory renamed only in letter

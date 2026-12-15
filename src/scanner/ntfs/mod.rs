@@ -15,7 +15,7 @@ mod indexfile;
 mod record;
 mod tree;
 #[cfg(windows)]
-mod volume;
+pub(crate) mod volume;
 
 use std::fs::File;
 use std::io;
@@ -48,9 +48,15 @@ fn unsupported() -> io::Error {
 pub struct VolumeIndex {
     records: tree::Records,
     header: indexfile::Header,
+    layout: std::sync::OnceLock<tree::Layout>,
 }
 
 impl VolumeIndex {
+    /// Allocate the extra file adjacency only for batches sharing a volume.
+    pub fn prepare_batch(&self) {
+        self.layout
+            .get_or_init(|| tree::Layout::batch(&self.records));
+    }
     /// Read the index of the volume holding `path` (Windows, administrator
     /// rights, NTFS).
     #[cfg(windows)]
@@ -60,6 +66,7 @@ impl VolumeIndex {
         let records = volume::read_device(&device, &mut |_| {}, None)?;
         Ok(VolumeIndex {
             records,
+            layout: Default::default(),
             header: indexfile::Header {
                 volume: device.to_string_lossy().into_owned(),
                 created_at_ms: chrono::Utc::now().timestamp_millis(),
@@ -91,7 +98,11 @@ impl VolumeIndex {
     /// Read one back from a file [`VolumeIndex::save`] wrote.
     pub fn load(path: &Path) -> io::Result<VolumeIndex> {
         let (records, header) = indexfile::read(File::open(path)?)?;
-        Ok(VolumeIndex { records, header })
+        Ok(VolumeIndex {
+            records,
+            header,
+            layout: Default::default(),
+        })
     }
 
     /// The volume's device path (`\\?\Volume{…}`).
@@ -154,6 +165,8 @@ fn result(opts: &IndexOptions<'_>, built: tree::Built, torn: u64, elapsed: Durat
         summary,
         warnings,
         largest_files: built.largest_files,
+        direct: built.direct,
+        identities: built.identities,
         method: ScanMethod::Index,
     }
 }
@@ -205,7 +218,13 @@ pub(crate) fn scan_with_index(
         ));
     }
     let root_rec = volume::record_of(opts.root)?;
-    let built = tree::build(&index.records, &tree_options(opts, root_rec))?;
+    let built = tree::build_in(
+        &index.records,
+        &tree_options(opts, root_rec),
+        index
+            .layout
+            .get_or_init(|| tree::Layout::new(&index.records)),
+    )?;
     Ok(result(
         opts,
         built,

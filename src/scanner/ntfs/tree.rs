@@ -26,6 +26,10 @@ pub(crate) const F_DIR: u8 = 2;
 /// A symlink or junction: neither followed nor counted.
 pub(crate) const F_LINK: u8 = 4;
 
+/// A file with two or more hard links. Its DOS 8.3 alias is not one.
+const F_MULTIPLE: u8 = 8;
+/// A name other than a DOS 8.3 alias was seen: the next one is a hard link.
+const F_NAMED: u8 = 16;
 const NONE: u32 = u32::MAX;
 
 /// One file name: `owner` is the record it names, `parent` the directory
@@ -78,98 +82,218 @@ impl Records {
         &self.arena[start..start + n.len as usize]
     }
 
-    /// Take in record `no` as read from disk (its fixups are applied here).
-    pub(crate) fn parse_record(&mut self, rec: &mut [u8], no: usize) {
-        match apply_fixup(rec) {
-            Ok(()) => {}
-            Err(RecordError::NotFile) => return,
-            Err(_) => {
-                self.torn += 1;
-                return;
-            }
+    fn merge_part(&mut self, p: Contribution) {
+        let i = p.owner;
+        if p.flags & F_IN_USE != 0 {
+            self.seq[i] = p.seq;
         }
-        let Some(h) = header(rec) else {
-            self.torn += 1;
-            return;
-        };
-        if h.flags & FLAG_IN_USE == 0 {
-            return;
+        // A file's names can be spread over its own and extension records.
+        if self.flags[i] & p.flags & F_NAMED != 0 {
+            self.flags[i] |= F_MULTIPLE;
         }
-        // Extension records carry attributes of their base record.
-        let owner = if h.base == 0 {
-            no
-        } else {
-            ref_record(h.base) as usize
-        };
-        if owner >= self.len() || owner > u32::MAX as usize {
-            return;
+        self.flags[i] |= p.flags;
+        if let Some(m) = p.modified {
+            self.modified[i] = m;
         }
-        if h.base == 0 {
-            self.seq[no] = h.seq;
-            self.flags[no] |= F_IN_USE;
-            if h.flags & FLAG_DIRECTORY != 0 {
-                self.flags[no] |= F_DIR;
-            }
-        }
-        for a in attributes(rec, &h) {
-            match a.kind {
-                ATTR_STANDARD_INFORMATION => {
-                    if let Some(v) = a.resident_value() {
-                        self.modified[owner] = modified_unix_secs(v);
-                    }
-                }
-                ATTR_FILE_NAME => {
-                    let Some(f) = a.resident_value().and_then(file_name) else {
-                        continue;
-                    };
-                    let parent = ref_record(f.parent);
-                    if f.namespace == NAMESPACE_DOS || parent > u32::MAX as u64 {
-                        continue;
-                    }
-                    let start = self.arena.len();
-                    let (pairs, _) = f.name.as_chunks::<2>();
-                    let units = pairs.iter().map(|c| u16::from_le_bytes(*c));
-                    self.arena.extend(
-                        char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)),
-                    );
-                    let (Ok(start32), Ok(len)) = (
-                        u32::try_from(start),
-                        u16::try_from(self.arena.len() - start),
-                    ) else {
-                        self.arena.truncate(start);
-                        continue;
-                    };
-                    self.names.push(NameRef {
-                        owner: owner as u32,
-                        parent: parent as u32,
-                        parent_seq: ref_seq(f.parent),
-                        len,
-                        start: start32,
-                    });
-                }
-                ATTR_DATA if a.name_len == 0 => {
-                    if a.non_resident {
-                        // Only the first extent carries the stream's size.
-                        if a.lowest_vcn() == Some(0) {
-                            if let Some(s) = a.data_size() {
-                                self.size[owner] = s;
-                            }
-                        }
-                    } else if let Some(v) = a.resident_value() {
-                        self.size[owner] = v.len() as u64;
-                    }
-                }
-                ATTR_REPARSE_POINT => {
-                    if let Some(tag) = a.resident_value().and_then(|v| u32_at(v, 0)) {
-                        if tag == REPARSE_TAG_MOUNT_POINT || tag == REPARSE_TAG_SYMLINK {
-                            self.flags[owner] |= F_LINK;
-                        }
-                    }
-                }
-                _ => {}
-            }
+        if let Some(v) = p.size {
+            self.size[i] = v;
         }
     }
+
+    pub(crate) fn parse_record(&mut self, rec: &mut [u8], no: usize) {
+        let n = self.len();
+        if let Some(part) = decode(rec, no, n, &mut self.arena, &mut self.names, &mut self.torn) {
+            self.merge_part(part);
+        }
+    }
+
+    /// Parallel workers own disjoint portions of one bounded read buffer.
+    /// Preserve physical order during merge: extension records can update
+    /// a base record found on either side of a worker boundary.
+    pub(crate) fn parse_chunk(
+        &mut self,
+        buf: &mut [u8],
+        start: usize,
+        stride: usize,
+    ) -> io::Result<()> {
+        use rayon::prelude::*;
+        let n = self.len();
+        if stride == 0
+            || !buf.len().is_multiple_of(stride)
+            || start > n
+            || buf.len() / stride > n - start
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        if buf.len() / stride < 4096 || crate::index::workers() < 5 {
+            for (i, r) in buf.chunks_exact_mut(stride).enumerate() {
+                self.parse_record(r, start + i);
+            }
+            return Ok(());
+        }
+        let parts: Vec<_> = crate::index::parallel(|| {
+            buf.par_chunks_mut(256 * stride)
+                .enumerate()
+                .map(|(k, block)| {
+                    let mut arena = String::with_capacity(8192);
+                    let mut names = Vec::with_capacity(256);
+                    let mut torn = 0;
+                    let mut metadata = Vec::with_capacity(256);
+                    for (i, record) in block.chunks_exact_mut(stride).enumerate() {
+                        if let Some(p) = decode(
+                            record,
+                            start + k * 256 + i,
+                            n,
+                            &mut arena,
+                            &mut names,
+                            &mut torn,
+                        ) {
+                            metadata.push(p);
+                        }
+                    }
+                    (arena, names, metadata, torn)
+                })
+                .collect()
+        });
+        for (arena, names, metadata, torn) in parts {
+            let offset = u32::try_from(self.arena.len()).map_err(|_| io::ErrorKind::InvalidData)?;
+            if arena.len() > (u32::MAX - offset) as usize {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            self.arena.push_str(&arena);
+            self.names.extend(names.into_iter().map(|mut r| {
+                r.start += offset;
+                r
+            }));
+            self.torn += torn;
+            for p in metadata {
+                self.merge_part(p);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct Contribution {
+    owner: usize,
+    flags: u8,
+    seq: u16,
+    modified: Option<u32>,
+    size: Option<u64>,
+}
+
+fn decode(
+    rec: &mut [u8],
+    no: usize,
+    count: usize,
+    arena: &mut String,
+    names: &mut Vec<NameRef>,
+    torn: &mut u64,
+) -> Option<Contribution> {
+    match apply_fixup(rec) {
+        Ok(()) => {}
+        Err(RecordError::NotFile) => return None,
+        Err(_) => {
+            *torn += 1;
+            return None;
+        }
+    }
+    let Some(h) = header(rec) else {
+        *torn += 1;
+        return None;
+    };
+    if h.flags & FLAG_IN_USE == 0 {
+        return None;
+    }
+    // Extension records carry attributes of their base record.
+    let owner = if h.base == 0 {
+        no
+    } else {
+        ref_record(h.base) as usize
+    };
+    if owner >= count || owner > u32::MAX as usize {
+        return None;
+    }
+    let mut part = Contribution {
+        owner,
+        ..Default::default()
+    };
+    if h.base == 0 {
+        part.seq = h.seq;
+        part.flags |= F_IN_USE;
+        if h.flags & FLAG_DIRECTORY != 0 {
+            part.flags |= F_DIR;
+        }
+    }
+    for a in attributes(rec, &h) {
+        match a.kind {
+            ATTR_STANDARD_INFORMATION => {
+                if let Some(v) = a.resident_value() {
+                    part.modified = Some(modified_unix_secs(v));
+                }
+            }
+            ATTR_FILE_NAME => {
+                let Some(f) = a.resident_value().and_then(file_name) else {
+                    continue;
+                };
+                if f.namespace == NAMESPACE_DOS {
+                    continue;
+                }
+                // Count the names here: the record header's link count
+                // includes the DOS alias most long names have.
+                part.flags |= if part.flags & F_NAMED == 0 {
+                    F_NAMED
+                } else {
+                    F_MULTIPLE
+                };
+                let parent = ref_record(f.parent);
+                if parent > u32::MAX as u64 {
+                    continue;
+                }
+                let start = arena.len();
+                let (pairs, _) = f.name.as_chunks::<2>();
+                let units = pairs.iter().map(|c| u16::from_le_bytes(*c));
+                arena.extend(
+                    char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)),
+                );
+                let (Ok(start32), Ok(len)) =
+                    (u32::try_from(start), u16::try_from(arena.len() - start))
+                else {
+                    arena.truncate(start);
+                    continue;
+                };
+                names.push(NameRef {
+                    owner: owner as u32,
+                    parent: parent as u32,
+                    parent_seq: ref_seq(f.parent),
+                    len,
+                    start: start32,
+                });
+            }
+            ATTR_DATA if a.name_len == 0 => {
+                if a.non_resident {
+                    // Only the first extent carries the stream's size.
+                    if a.lowest_vcn() == Some(0) {
+                        if let Some(s) = a.data_size() {
+                            part.size = Some(s);
+                        }
+                    }
+                } else if let Some(v) = a.resident_value() {
+                    part.size = Some(v.len() as u64);
+                }
+            }
+            ATTR_REPARSE_POINT => {
+                if let Some(tag) = a.resident_value().and_then(|v| u32_at(v, 0)) {
+                    if tag == REPARSE_TAG_MOUNT_POINT || tag == REPARSE_TAG_SYMLINK {
+                        part.flags |= F_LINK;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(part)
 }
 
 /// NTFS's own `$` files: records 0–15 apart from the root directory (5).
@@ -191,6 +315,8 @@ pub(crate) struct Built {
     /// Children before their parent; the root last.
     pub entries: Vec<DirEntry>,
     pub largest_files: Vec<LargeFile>,
+    pub direct: crate::index::DirectFiles,
+    pub identities: Vec<u64>,
 }
 
 fn check_cancel(cancel: Option<&AtomicBool>) -> io::Result<()> {
@@ -210,8 +336,10 @@ fn offer(list: &mut Vec<(u64, u32)>, cap: usize, size: u64, name: u32) {
         return;
     }
     let at = list.partition_point(|&(s, _)| s >= size);
+    if list.len() == cap {
+        list.pop();
+    }
     list.insert(at, (size, name));
-    list.truncate(cap);
 }
 
 /// One directory inside the root.
@@ -221,7 +349,150 @@ struct Node {
     depth: usize,
 }
 
+/// All roots of the same immutable volume share these directory edges.
+pub(crate) struct Layout {
+    // Record to dense child slot. Children hold name indices, including the owner.
+    directory_slot: Vec<u32>,
+    offsets: Vec<u32>,
+    children: Vec<u32>,
+    files: Option<Buckets>,
+}
+
+struct Buckets {
+    offsets: Vec<u32>,
+    keys: Vec<u32>,
+}
+impl Buckets {
+    fn get(&self, parent: u32) -> &[u32] {
+        let i = parent as usize;
+        &self.keys[self.offsets[i] as usize..self.offsets[i + 1] as usize]
+    }
+}
+
+#[derive(Default)]
+struct LocalTop {
+    files: Vec<(u64, u32)>,
+    multi: bool,
+}
+impl LocalTop {
+    // A bucket traversal changes encounter order, so use original name
+    // indices to break ties, including across worker boundaries.
+    fn add(&mut self, size: u64, id: u32) {
+        let before = |&(s, k): &(u64, u32)| s > size || (s == size && k <= id);
+        if size == 0 || (self.files.len() == LARGEST_FILES && self.files.last().is_some_and(before))
+        {
+            return;
+        }
+        let at = self.files.partition_point(before);
+        if self.files.len() == LARGEST_FILES {
+            self.files.pop();
+        }
+        self.files.insert(at, (size, id));
+    }
+    fn merge(mut self, other: Self) -> Self {
+        self.multi |= other.multi;
+        for (s, k) in other.files {
+            self.add(s, k);
+        }
+        self
+    }
+}
+
+impl Layout {
+    pub(crate) fn new(r: &Records) -> Self {
+        let n = r.len();
+        let live_dir = |d: usize, seq: u16| {
+            d < n && r.flags[d] & (F_IN_USE | F_DIR | F_LINK) == F_IN_USE | F_DIR && r.seq[d] == seq
+        };
+
+        // Each directory's name: its first one in a live directory.
+        let mut primary = vec![NONE; n];
+        for (i, nm) in r.names.iter().enumerate() {
+            let o = nm.owner as usize;
+            if r.flags[o] & F_DIR != 0
+                && primary[o] == NONE
+                && nm.parent as usize != o
+                && live_dir(nm.parent as usize, nm.parent_seq)
+            {
+                primary[o] = i as u32;
+            }
+        }
+
+        // Children of every directory, as one array sliced by offsets.
+        let is_listed_dir = |d: usize, name: u32| {
+            name != NONE && r.flags[d] & (F_IN_USE | F_LINK) == F_IN_USE && !is_meta(d)
+        };
+        let mut offsets = vec![0u32; n + 1];
+        for (d, &name) in primary.iter().enumerate() {
+            if is_listed_dir(d, name) {
+                offsets[r.names[name as usize].parent as usize + 1] += 1;
+            }
+        }
+        for i in 0..n {
+            offsets[i + 1] += offsets[i];
+        }
+        let mut fill = offsets.clone();
+        let mut children = vec![0u32; offsets[n] as usize];
+        for (d, name) in primary.iter_mut().enumerate() {
+            if is_listed_dir(d, *name) {
+                let p = r.names[*name as usize].parent as usize;
+                children[fill[p] as usize] = std::mem::replace(name, fill[p]);
+                fill[p] += 1;
+            }
+        }
+        drop(fill);
+        Self {
+            directory_slot: primary,
+            offsets,
+            children,
+            files: None,
+        }
+    }
+    pub(crate) fn batch(r: &Records) -> Self {
+        let mut layout = Self::new(r);
+        if r.names.len() >= u32::MAX as usize
+            || r.len()
+                .saturating_mul(8)
+                .saturating_add(r.names.len().saturating_mul(4))
+                > 128 << 20
+        {
+            return layout;
+        }
+        let mut offsets = vec![0u32; r.len() + 1];
+        let eligible = |nm: &NameRef| {
+            let o = nm.owner as usize;
+            let p = nm.parent as usize;
+            p < r.len()
+                && r.flags[o] & (F_IN_USE | F_LINK | F_DIR) == F_IN_USE
+                && !is_meta(o)
+                && r.seq[p] == nm.parent_seq
+        };
+        for nm in &r.names {
+            if eligible(nm) {
+                offsets[nm.parent as usize + 1] += 1;
+            }
+        }
+        for i in 0..r.len() {
+            offsets[i + 1] += offsets[i];
+        }
+        let mut keys = vec![0u32; offsets[r.len()] as usize];
+        let mut fill = offsets.clone();
+        for (i, nm) in r.names.iter().enumerate() {
+            if eligible(nm) {
+                let at = &mut fill[nm.parent as usize];
+                keys[*at as usize] = i as u32;
+                *at += 1;
+            }
+        }
+        layout.files = Some(Buckets { offsets, keys });
+        layout
+    }
+}
 pub(crate) fn build(r: &Records, opts: &TreeOptions<'_>) -> io::Result<Built> {
+    build_in(r, opts, &Layout::new(r))
+}
+
+pub(crate) fn build_in(r: &Records, opts: &TreeOptions<'_>, layout: &Layout) -> io::Result<Built> {
     let n = r.len();
     if opts.root_rec >= n || r.flags[opts.root_rec] & (F_IN_USE | F_DIR) != F_IN_USE | F_DIR {
         return Err(io::Error::new(
@@ -229,46 +500,12 @@ pub(crate) fn build(r: &Records, opts: &TreeOptions<'_>) -> io::Result<Built> {
             "the root is not a directory in the volume index",
         ));
     }
-    let live_dir = |d: usize, seq: u16| {
-        d < n && r.flags[d] & (F_IN_USE | F_DIR | F_LINK) == F_IN_USE | F_DIR && r.seq[d] == seq
-    };
-
-    // Each directory's name: its first one in a live directory.
-    let mut primary = vec![NONE; n];
-    for (i, nm) in r.names.iter().enumerate() {
-        let o = nm.owner as usize;
-        if r.flags[o] & F_DIR != 0
-            && primary[o] == NONE
-            && nm.parent as usize != o
-            && live_dir(nm.parent as usize, nm.parent_seq)
-        {
-            primary[o] = i as u32;
-        }
-    }
-
-    // Children of every directory, as one array sliced by offsets.
-    let is_listed_dir = |d: usize| {
-        primary[d] != NONE && r.flags[d] & (F_IN_USE | F_LINK) == F_IN_USE && !is_meta(d)
-    };
-    let mut offsets = vec![0u32; n + 1];
-    for d in 0..n {
-        if is_listed_dir(d) {
-            offsets[r.names[primary[d] as usize].parent as usize + 1] += 1;
-        }
-    }
-    for i in 0..n {
-        offsets[i + 1] += offsets[i];
-    }
-    let mut fill = offsets.clone();
-    let mut children = vec![0u32; offsets[n] as usize];
-    for d in 0..n {
-        if is_listed_dir(d) {
-            let p = r.names[primary[d] as usize].parent as usize;
-            children[fill[p] as usize] = d as u32;
-            fill[p] += 1;
-        }
-    }
-    drop(fill);
+    let Layout {
+        directory_slot,
+        offsets,
+        children,
+        files,
+    } = layout;
     check_cancel(opts.cancel)?;
 
     // The directories inside the root, parents before children.
@@ -279,25 +516,45 @@ pub(crate) fn build(r: &Records, opts: &TreeOptions<'_>) -> io::Result<Built> {
     }];
     let mut paths = vec![opts.root.to_path_buf()];
     let mut aggs = vec![DirAgg::default()];
-    let mut node_of = vec![NONE; n];
-    node_of[opts.root_rec] = 0;
+    // In a batch we only visit directory buckets. Initialize one slot per
+    // directory instead of clearing a volume-sized record map per root.
+    // The volume root may have no incoming edge, so give it a separate slot.
+    let slot = |rec: usize| {
+        if files.is_none() {
+            rec
+        } else if rec == opts.root_rec {
+            children.len()
+        } else {
+            directory_slot[rec] as usize
+        }
+    };
+    let mut node_of = vec![
+        NONE;
+        if files.is_some() {
+            children.len() + 1
+        } else {
+            n
+        }
+    ];
+    node_of[slot(opts.root_rec)] = 0;
     let mut i = 0;
     while i < nodes.len() {
         let rec = nodes[i].rec as usize;
         let depth = nodes[i].depth;
-        for &c in &children[offsets[rec] as usize..offsets[rec + 1] as usize] {
-            let c = c as usize;
-            if node_of[c] != NONE {
+        for &key in &children[offsets[rec] as usize..offsets[rec + 1] as usize] {
+            let name = &r.names[key as usize];
+            let c = name.owner as usize;
+            if node_of[slot(c)] != NONE {
                 continue;
             }
-            let path = paths[i].join(r.name(&r.names[primary[c] as usize]));
+            let path = paths[i].join(r.name(name));
             let excluded = opts.exclude.is_some_and(|e| is_under(&path, e));
             let too_deep = opts.max_depth.is_some_and(|m| depth + 1 > m);
             if excluded || too_deep {
                 aggs[i].add_dir_only();
                 continue;
             }
-            node_of[c] = nodes.len() as u32;
+            node_of[slot(c)] = nodes.len() as u32;
             nodes.push(Node {
                 rec: c as u32,
                 parent: i as u32,
@@ -311,31 +568,83 @@ pub(crate) fn build(r: &Records, opts: &TreeOptions<'_>) -> io::Result<Built> {
             check_cancel(opts.cancel)?;
         }
     }
-    drop(children);
-    drop(offsets);
 
+    let mut multi = false;
     // Files, into their directory's totals and the largest-file lists.
     let mut overall: Vec<(u64, u32)> = Vec::with_capacity(LARGEST_FILES + 1);
     let mut lists: Vec<Vec<(u64, u32)>> = vec![Vec::new(); nodes.len()];
-    for (i, nm) in r.names.iter().enumerate() {
-        let o = nm.owner as usize;
-        let p = nm.parent as usize;
-        if r.flags[o] & (F_IN_USE | F_DIR | F_LINK) != F_IN_USE || is_meta(o) {
-            continue;
-        }
-        if p >= n || node_of[p] == NONE || r.seq[p] != nm.parent_seq {
-            continue;
-        }
-        let node = node_of[p] as usize;
-        let size = r.size[o];
-        aggs[node].add_file(size);
-        offer(&mut overall, LARGEST_FILES, size, i as u32);
-        offer(&mut lists[node], DIR_LARGEST_FILES, size, i as u32);
-        if i % 262_144 == 0 {
-            check_cancel(opts.cancel)?;
+    if let Some(buckets) = files {
+        use rayon::prelude::*;
+        let visit =
+            |a: &mut [DirAgg], l: &mut [Vec<(u64, u32)>], group: &[Node]| -> io::Result<LocalTop> {
+                let mut top = LocalTop::default();
+                for ((agg, list), node) in a.iter_mut().zip(l).zip(group) {
+                    check_cancel(opts.cancel)?;
+                    for (i, &key) in buckets.get(node.rec).iter().enumerate() {
+                        if i % 65536 == 0 {
+                            check_cancel(opts.cancel)?;
+                        }
+                        let owner = r.names[key as usize].owner as usize;
+                        let size = r.size[owner];
+                        top.multi |= r.flags[owner] & F_MULTIPLE != 0;
+                        agg.add_file(size);
+                        offer(list, crate::index::TOP, size, key);
+                        top.add(size, key);
+                    }
+                }
+                Ok(top)
+            };
+        let top = if nodes.len() >= 512 && buckets.keys.len() >= 65536 {
+            crate::index::parallel(|| {
+                aggs.par_chunks_mut(256)
+                    .zip(lists.par_chunks_mut(256))
+                    .zip(nodes.par_chunks(256))
+                    .map(|((a, l), n)| visit(a, l, n))
+                    .try_reduce(LocalTop::default, |a, b| Ok(a.merge(b)))
+            })?
+        } else {
+            visit(&mut aggs, &mut lists, &nodes)?
+        };
+        overall = top.files;
+        multi = top.multi;
+    } else {
+        for (i, nm) in r.names.iter().enumerate() {
+            if i % 65536 == 0 {
+                check_cancel(opts.cancel)?;
+            }
+            let o = nm.owner as usize;
+            let p = nm.parent as usize;
+            if r.flags[o] & (F_IN_USE | F_DIR | F_LINK) != F_IN_USE || is_meta(o) {
+                continue;
+            }
+            if p >= n || node_of[p] == NONE || r.seq[p] != nm.parent_seq {
+                continue;
+            }
+            multi |= r.flags[o] & F_MULTIPLE != 0;
+            let node = node_of[p] as usize;
+            let size = r.size[o];
+            aggs[node].add_file(size);
+            offer(&mut overall, LARGEST_FILES, size, i as u32);
+            offer(&mut lists[node], crate::index::TOP, size, i as u32);
         }
     }
 
+    let mut direct = crate::index::DirectFiles::default();
+    for (path, list) in paths.iter().zip(&mut lists) {
+        direct.add(
+            path,
+            list.iter().map(|&(size, key)| {
+                let nm = &r.names[key as usize];
+                let t = r.modified[nm.owner as usize];
+                crate::index::FileItem {
+                    name: r.name(nm).into(),
+                    size,
+                    modified_ms: (t != 0).then_some(i64::from(t) * 1000),
+                }
+            }),
+        );
+        list.truncate(DIR_LARGEST_FILES);
+    }
     // Totals and lists flow up, children first. A big enough directory
     // records its list before it joins the parent's.
     let mut per_dir: Vec<(u64, u32)> = Vec::new();
@@ -359,7 +668,7 @@ pub(crate) fn build(r: &Records, opts: &TreeOptions<'_>) -> io::Result<Built> {
         let nm = &r.names[name as usize];
         let secs = r.modified[nm.owner as usize];
         LargeFile {
-            dir: paths[node_of[nm.parent as usize] as usize].clone(),
+            dir: paths[node_of[slot(nm.parent as usize)] as usize].clone(),
             name: r.name(nm).to_string(),
             size,
             modified_at_ms: (secs != 0).then_some(i64::from(secs) * 1000),
@@ -374,7 +683,20 @@ pub(crate) fn build(r: &Records, opts: &TreeOptions<'_>) -> io::Result<Built> {
     for (path, agg) in paths.into_iter().zip(aggs).rev() {
         entries.push(DirEntry { path, agg });
     }
+    // A name outside this root can change a hard-linked file's size.
+    // Without an alias inventory we cannot certify those journal updates.
+    let identities = if multi || r.torn != 0 {
+        vec![]
+    } else {
+        nodes
+            .iter()
+            .rev()
+            .map(|node| u64::from(node.rec) | (u64::from(r.seq[node.rec as usize]) << 48))
+            .collect()
+    };
     Ok(Built {
+        direct,
+        identities,
         entries,
         largest_files,
     })
@@ -482,6 +804,23 @@ mod tests {
             .find(|e| e.path == path)
             .unwrap_or_else(|| panic!("no entry {}", path.display()))
             .agg
+    }
+
+    #[test]
+    fn indexed_slices_match_sequential_order_and_names() {
+        let mut r = volume();
+        r.size.fill(42);
+        let root = PathBuf::from("C:\\");
+        let shared = Layout::batch(&r);
+        for id in [5, 40, 41, 42] {
+            let a = build(&r, &opts(&root, id)).unwrap();
+            let b = build_in(&r, &opts(&root, id), &shared).unwrap();
+            assert_eq!(a.entries, b.entries);
+            assert_eq!(a.largest_files, b.largest_files);
+            for e in &a.entries {
+                assert_eq!(a.direct.get(&e.path), b.direct.get(&e.path));
+            }
+        }
     }
 
     #[test]
@@ -593,6 +932,131 @@ mod tests {
         assert_eq!(list, [(9, 1), (7, 4), (5, 0)]);
     }
 
+    /// A record NTFS would write for a file: its header's link count covers
+    /// every `$FILE_NAME`, the DOS 8.3 alias too.
+    fn file_record(names: &[(u8, &str)], links: u16) -> Vec<u8> {
+        let names: Vec<_> = names
+            .iter()
+            .map(|&(namespace, name)| {
+                let value = file_name_value((5u64 << 48) | 40, namespace, name);
+                resident(ATTR_FILE_NAME, &value)
+            })
+            .collect();
+        let mut r = record(1, FLAG_IN_USE, 0, &names);
+        put16(&mut r, 0x12, links);
+        r
+    }
+
+    /// An extension record of file 50 holding one more `$FILE_NAME`.
+    fn extension_record(parent: u64, namespace: u8, name: &str) -> Vec<u8> {
+        let value = file_name_value(parent, namespace, name);
+        let base = (1u64 << 48) | 50;
+        record(1, FLAG_IN_USE, base, &[resident(ATTR_FILE_NAME, &value)])
+    }
+
+    /// A directory in record 40, then `recs` in the order given.
+    fn parsed(recs: &[(usize, &[u8])]) -> Records {
+        let mut r = Records::new(64);
+        let name = resident(
+            ATTR_FILE_NAME,
+            &file_name_value((5u64 << 48) | 5, 3, "root"),
+        );
+        let mut dir = record(5, FLAG_IN_USE | FLAG_DIRECTORY, 0, &[name]);
+        r.parse_record(&mut dir, 40);
+        for &(no, rec) in recs {
+            r.parse_record(&mut rec.to_vec(), no);
+        }
+        r
+    }
+
+    /// What a checkpoint of directory 40 would store, the same from both
+    /// ways of building; empty when none may be stored.
+    fn checkpoint(r: &Records) -> Vec<u64> {
+        let root = PathBuf::from("C:\\root");
+        let single = build(r, &opts(&root, 40)).unwrap().identities;
+        let batch = build_in(r, &opts(&root, 40), &Layout::batch(r)).unwrap();
+        assert_eq!(single, batch.identities);
+        single
+    }
+
+    const LONG: (u8, &str) = (1, "f3-renamed.bin");
+    const ALIAS: (u8, &str) = (NAMESPACE_DOS, "F3-REN~1.BIN");
+
+    #[test]
+    fn a_short_name_is_not_a_hard_link() {
+        // Windows gives "f3-renamed.bin" the alias "F3-REN~1.BIN" on volumes
+        // that create 8.3 names: a link count of 2 for a file with one link.
+        let r = parsed(&[
+            (50, &file_record(&[LONG, ALIAS], 2)),
+            (51, &file_record(&[ALIAS, LONG], 2)),
+            (52, &file_record(&[(3, "plain.txt")], 1)),
+        ]);
+        assert_eq!(checkpoint(&r), [(5u64 << 48) | 40]);
+
+        // Nor is an alias that sits in an extension record.
+        let r = parsed(&[
+            (50, &file_record(&[LONG], 2)),
+            (51, &extension_record((5u64 << 48) | 40, ALIAS.0, ALIAS.1)),
+        ]);
+        assert_eq!(checkpoint(&r), [(5u64 << 48) | 40]);
+    }
+
+    #[test]
+    fn a_hard_linked_file_rules_out_a_checkpoint() {
+        let both = file_record(&[LONG, ALIAS, (0, "second.bin")], 3);
+        assert!(checkpoint(&parsed(&[(50, &both)])).is_empty());
+
+        // The other link in an extension record, read after or before the
+        // file's own record, and in a directory outside the root.
+        let base = file_record(&[LONG, ALIAS], 3);
+        let link = extension_record((7u64 << 48) | 41, 0, "elsewhere.bin");
+        assert!(checkpoint(&parsed(&[(50, &base), (51, &link)])).is_empty());
+        assert!(checkpoint(&parsed(&[(49, &link), (50, &base)])).is_empty());
+    }
+
+    #[test]
+    fn parallel_blocks_preserve_extension_order() {
+        let mut raw = Vec::new();
+        let file = file_name_value((5u64 << 48) | 40, 1, "中文.bin");
+        let base = record(1, FLAG_IN_USE, 0, &[resident(ATTR_FILE_NAME, &file)]);
+        let ext = record(
+            1,
+            FLAG_IN_USE,
+            (1u64 << 48) | 19,
+            &[resident(ATTR_DATA, b"test")],
+        );
+        // A second name for record 20, in another worker's block.
+        let link = record(
+            1,
+            FLAG_IN_USE,
+            (1u64 << 48) | 20,
+            &[resident(ATTR_FILE_NAME, &file)],
+        );
+        let stride = base.len();
+        for i in 0..4096 {
+            raw.extend_from_slice(match i {
+                3000 => &ext,
+                3001 => &link,
+                _ => &base,
+            });
+        }
+        let mut serial = Records::new(4096);
+        let mut threaded = Records::new(4096);
+        for (i, r) in raw.clone().chunks_exact_mut(stride).enumerate() {
+            serial.parse_record(r, i);
+        }
+        threaded.parse_chunk(&mut raw, 0, stride).unwrap();
+        assert_eq!(serial.flags, threaded.flags);
+        assert_eq!(threaded.flags[19] & F_MULTIPLE, 0);
+        assert_ne!(threaded.flags[20] & F_MULTIPLE, 0);
+        assert_eq!(serial.seq, threaded.seq);
+        assert_eq!(serial.size, threaded.size);
+        assert_eq!(serial.arena, threaded.arena);
+        assert_eq!(serial.names.len(), threaded.names.len());
+        for (a, b) in serial.names.iter().zip(&threaded.names) {
+            assert_eq!((a.owner, a.start, a.len), (b.owner, b.start, b.len));
+        }
+    }
     #[test]
     fn parse_record_reads_names_sizes_links_and_times() {
         let mut r = Records::new(64);
@@ -614,7 +1078,7 @@ mod tests {
         r.parse_record(&mut rec, 50);
         assert_eq!(
             (r.flags[50], r.seq[50], r.size[50], r.modified[50]),
-            (F_IN_USE, 3, 4096, 42)
+            (F_IN_USE | F_NAMED, 3, 4096, 42)
         );
         assert_eq!(r.names.len(), 1, "the DOS alias is skipped");
         assert_eq!(r.name(&r.names[0]), "Größe 大.bin");

@@ -27,6 +27,40 @@ fn elevated(path: &Path) -> bool {
     fs::File::open(volume_of(path)).is_ok()
 }
 
+/// Exercise live record offsets separately from the synthetic decoder tests.
+/// Never enable a journal, change volume settings or request elevation.
+#[test]
+fn live_usn_reports_close_and_both_sides_of_a_rename() {
+    use diskdrift::scanner::journal;
+    let temp = TempDir::new().unwrap();
+    let root = temp.path();
+    if !elevated(root) {
+        eprintln!("Skipping live USN test: no volume access");
+        return;
+    }
+    let mark = match journal::read(root, None) {
+        Ok(mark) => mark,
+        Err(e) if matches!(e.raw_os_error(), Some(1 | 50 | 1178 | 1179)) => {
+            eprintln!("Skipping live USN test: no active journal ({e})");
+            return;
+        }
+        Err(e) => panic!("cannot query USN journal: {e}"),
+    };
+    let old = root.join("before.txt");
+    fs::write(&old, b"test").unwrap();
+    let id = journal::reference(&old).unwrap();
+    let parent = journal::reference(root).unwrap();
+    fs::rename(old, root.join("after.txt")).unwrap();
+    let batch = journal::read(root, Some((mark.journal, mark.next))).unwrap();
+    let reasons = batch
+        .changes
+        .iter()
+        .filter(|c| c.file == id && c.parent == parent)
+        .fold(0u32, |bits, c| bits | c.reason);
+    // CLOSE, RENAME_OLD_NAME, RENAME_NEW_NAME and FILE_CREATE.
+    assert_eq!(reasons & 0x8000_3100, 0x8000_3100);
+}
+
 /// Make Windows write out what it caches for the volume, so the index on
 /// disk shows the files this test just made.
 fn flush_volume(path: &Path) {
@@ -214,6 +248,78 @@ fn an_index_saved_to_a_file_scans_like_a_walk() {
         .unwrap();
     assert_eq!(outcome.method, ScanMethod::Index);
     assert_eq!(outcome.total_size, from_index.summary.total_size);
+}
+
+/// Windows gives most long names a DOS 8.3 alias. That is not a hard link:
+/// the folder keeps its checkpoint, and the next snapshot re-reads only what
+/// the journal names. A real hard link still asks for a full read.
+#[test]
+fn a_folder_of_long_names_is_scanned_incrementally() {
+    use diskdrift::scanner::journal;
+    let td = TempDir::new().unwrap();
+    let root = td.path().join("root");
+    fs::create_dir_all(&root).unwrap();
+    if !elevated(&root) {
+        eprintln!("skipped: reading the volume index needs administrator rights");
+        return;
+    }
+    match journal::read(&root, None) {
+        Ok(_) => {}
+        Err(e) if matches!(e.raw_os_error(), Some(1 | 50 | 1178 | 1179)) => {
+            eprintln!("skipped: no active journal ({e})");
+            return;
+        }
+        Err(e) => panic!("cannot query USN journal: {e}"),
+    }
+    for i in 0..20 {
+        write(
+            &root,
+            &format!("photos/a long file name {i}.jpeg"),
+            1_000 + i,
+        );
+    }
+    if !root.join("photos/ALONGF~1.JPE").exists() {
+        eprintln!("note: this volume creates no 8.3 names, so this proves little");
+    }
+
+    let cancel = AtomicBool::new(false);
+    let mut service = SnapshotService::new(td.path().join("data")).unwrap();
+    let full = |service: &mut SnapshotService, root: &Path| {
+        flush_volume(root);
+        let mark = journal::read(root, None).unwrap();
+        let index = VolumeIndex::read_volume(root).unwrap();
+        service
+            .run_journal(root, &mark, Some(&index), &cancel)
+            .unwrap();
+        service.journal_baseline(root).unwrap()
+    };
+    // Other programs write while the volume is read. A record caught half
+    // written rightly leaves no checkpoint, so allow a few attempts.
+    let base = (0..5)
+        .find_map(|_| full(&mut service, &root))
+        .expect("long names must not prevent a checkpoint");
+
+    write(&root, "photos/one more long file name.jpeg", 5_000);
+    fs::remove_file(root.join("photos/a long file name 7.jpeg")).unwrap();
+    let mut batch = journal::read(&root, Some((base.journal, base.cursor))).unwrap();
+    // Any new hard link on the volume asks for a full read. None was made in
+    // this folder; leave out those that other tests and programs made.
+    batch.changes.retain(|c| c.reason & 0x1_0000 == 0);
+    let next = service
+        .run_journal(&root, &batch, None, &cancel)
+        .expect("an incremental snapshot");
+    let walk = run(&root, ScanMethodChoice::Walk, None, None).summary;
+    assert_eq!(
+        (next.total_size, next.file_count, next.dir_count),
+        (walk.total_size, walk.file_count, walk.dir_count)
+    );
+
+    let photo = root.join("photos/a long file name 1.jpeg");
+    fs::hard_link(photo, root.join("the same photo again.jpeg")).unwrap();
+    assert!(
+        full(&mut service, &root).is_none(),
+        "a hard-linked file can change under its other name"
+    );
 }
 
 #[test]

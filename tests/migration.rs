@@ -1,4 +1,4 @@
-//! Migration hardening tests: real v1→v3 and v2→v3 upgrades, rerun safety, rollback on
+//! Migration hardening tests: real v1 and v2 upgrades, rerun safety, rollback on
 //! failure, and rejection of newer-schema databases.
 
 use std::path::PathBuf;
@@ -56,13 +56,33 @@ fn create_v1(data_dir: &std::path::Path) {
 }
 
 #[test]
+fn old_paths_are_indexed_with_their_actual_parent() {
+    let td = TempDir::new().unwrap();
+    create_v1(td.path());
+    let conn = Connection::open(db_path(td.path())).unwrap();
+    let child = std::path::Path::new("R")
+        .join("real")
+        .to_string_lossy()
+        .into_owned();
+    conn.execute("UPDATE entries SET path = ?1", [&child])
+        .unwrap();
+    drop(conn);
+    let storage = Storage::open(td.path()).unwrap();
+    let indexed = storage.get_direct_children(1, "R").unwrap();
+    assert_eq!(indexed.len(), 1);
+    assert_eq!(indexed[0].path, child);
+    assert_eq!(indexed[0].size, 4242);
+    assert!(storage.baseline("R", "").unwrap().is_none());
+}
+
+#[test]
 fn old_v1_database_upgrades_and_preserves_data() {
     let td = TempDir::new().unwrap();
     let data_dir = td.path().join("data");
     std::fs::create_dir_all(&data_dir).unwrap();
     create_v1(&data_dir);
 
-    // Opening via the current binary must upgrade v1 → v3.
+    // Opening via the current binary must upgrade v1 to the latest schema.
     let storage = Storage::open(&data_dir).unwrap();
     assert_eq!(
         schema_version(storage.connection()).unwrap(),
@@ -214,7 +234,7 @@ fn fresh_database_reaches_latest_version() {
     let td = TempDir::new().unwrap();
     let data_dir = td.path().join("data");
     let storage = Storage::init(&data_dir).unwrap();
-    assert_eq!(latest_version(), 5);
+    assert_eq!(latest_version(), 6);
     assert_eq!(
         schema_version(storage.connection()).unwrap(),
         latest_version()
