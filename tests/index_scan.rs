@@ -10,7 +10,7 @@ use std::process::Command;
 
 use diskdrift::scanner::{
     scan, scan_with_index, ScanMethod, ScanMethodChoice, ScanOptions, ScanResult, VolumeIndex,
-    DIR_LARGEST_MIN_BYTES,
+    DIR_LARGEST_MIN_BYTES, LARGEST_FILES,
 };
 use diskdrift::snapshot::service::SnapshotService;
 use std::sync::atomic::AtomicBool;
@@ -250,6 +250,98 @@ fn an_index_saved_to_a_file_scans_like_a_walk() {
     assert_eq!(outcome.total_size, from_index.summary.total_size);
 }
 
+/// Whether the volume and an active journal can be read here.
+fn journal_readable(root: &Path) -> bool {
+    if !elevated(root) {
+        eprintln!("skipped: reading the volume index needs administrator rights");
+        return false;
+    }
+    match diskdrift::scanner::journal::read(root, None) {
+        Ok(_) => true,
+        Err(e) if matches!(e.raw_os_error(), Some(1 | 50 | 1178 | 1179)) => {
+            eprintln!("skipped: no active journal ({e})");
+            false
+        }
+        Err(e) => panic!("cannot query USN journal: {e}"),
+    }
+}
+
+/// NTFS logs a file's first write after opening and no further ones until it
+/// is closed. Whoever keeps it open and goes on writing must still be seen,
+/// also after this program has opened the file itself to ask for its size.
+#[test]
+fn a_file_kept_open_is_followed_until_it_closes() {
+    use diskdrift::scanner::journal;
+    use std::io::Write;
+    let td = TempDir::new().unwrap();
+    let root = td.path().join("root");
+    fs::create_dir_all(&root).unwrap();
+    if !journal_readable(&root) {
+        return;
+    }
+    // As many bigger files as a snapshot keeps on record: nothing but the
+    // journal tells of the small log.
+    for i in 0..LARGEST_FILES {
+        write(&root, &format!("photo {i}.jpeg"), 8_192);
+    }
+    let photos = LARGEST_FILES as u64 * 8_192;
+    let mut log = fs::File::create(root.join("app.log")).unwrap();
+    log.write_all(&[b'x'; 1_000]).unwrap();
+    let id = journal::reference(&root.join("app.log")).unwrap();
+    log.write_all(&[b'x'; 100]).unwrap();
+
+    let cancel = AtomicBool::new(false);
+    let mut service = SnapshotService::new(td.path().join("data")).unwrap();
+    let mut base = (0..5)
+        .find_map(|_| {
+            flush_volume(&root);
+            let mark = journal::read(&root, None).unwrap();
+            let open = mark.open.as_ref().expect("a mark lists the open files");
+            assert!(open.files.iter().any(|f| f.file == id), "the log is open");
+            let index = VolumeIndex::read_volume(&root).unwrap();
+            service
+                .run_journal(&root, &mark, Some(&index), &cancel)
+                .unwrap();
+            service.journal_baseline(&root).unwrap()
+        })
+        .expect("an open file must not prevent a checkpoint");
+
+    let mut next = |service: &mut SnapshotService| {
+        let mut batch = journal::read(&root, Some((base.journal, base.cursor))).unwrap();
+        // Hard links that other tests and programs made elsewhere.
+        batch.changes.retain(|c| c.reason & 0x1_0000 == 0);
+        let out = service
+            .run_journal(&root, &batch, None, &cancel)
+            .expect("an incremental snapshot");
+        base = service.journal_baseline(&root).unwrap().unwrap();
+        out.total_size
+    };
+    let mut size = 1_100;
+    for _ in 0..4 {
+        log.write_all(&[b'x'; 700]).unwrap();
+        size += 700;
+        assert_eq!(next(&mut service), photos + size);
+    }
+    // A neighbour's change must not bring back the size in the listing.
+    write(&root, "note.txt", 5);
+    assert_eq!(next(&mut service), photos + size + 5);
+    // Another program looks at the log and closes it: ours is still open.
+    drop(fs::File::open(root.join("app.log")).unwrap());
+    log.write_all(&[b'x'; 700]).unwrap();
+    size += 700;
+    assert_eq!(next(&mut service), photos + size + 5);
+
+    log.write_all(&[b'x'; 50]).unwrap();
+    size += 50;
+    drop(log);
+    assert_eq!(next(&mut service), photos + size + 5);
+    assert_eq!(next(&mut service), photos + size + 5);
+    assert!(
+        service.unchanged_from().is_some(),
+        "closed: nothing left to read again"
+    );
+}
+
 /// Windows gives most long names a DOS 8.3 alias. That is not a hard link:
 /// the folder keeps its checkpoint, and the next snapshot re-reads only what
 /// the journal names. A real hard link still asks for a full read.
@@ -259,17 +351,8 @@ fn a_folder_of_long_names_is_scanned_incrementally() {
     let td = TempDir::new().unwrap();
     let root = td.path().join("root");
     fs::create_dir_all(&root).unwrap();
-    if !elevated(&root) {
-        eprintln!("skipped: reading the volume index needs administrator rights");
+    if !journal_readable(&root) {
         return;
-    }
-    match journal::read(&root, None) {
-        Ok(_) => {}
-        Err(e) if matches!(e.raw_os_error(), Some(1 | 50 | 1178 | 1179)) => {
-            eprintln!("skipped: no active journal ({e})");
-            return;
-        }
-        Err(e) => panic!("cannot query USN journal: {e}"),
     }
     for i in 0..20 {
         write(

@@ -2,6 +2,7 @@
 //! persistence → a user-facing outcome. The service is what the CLI calls; it
 //! knows neither clap nor terminal rendering.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -9,11 +10,17 @@ use std::time::Duration;
 use crate::config;
 use crate::error::{DiskDriftError, Result};
 use crate::pathutil::{canonicalize_scope_path, is_under, normalize_abs};
+use crate::scanner::journal::{Batch, OpenFile};
 use crate::scanner::{self, ScanOptions, ScanResult, VolumeIndex};
+use crate::storage::database::Checkpoint;
 use crate::storage::models::{
     EntryToWrite, LargeFileToWrite, NewSnapshot, SnapshotExtras, SnapshotRecord,
 };
 use crate::storage::Storage;
+
+/// Incremental snapshots take up from the last one for this long; then the
+/// whole volume index is read again, so nothing they might miss stays wrong.
+const FULL_READ_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// Everything the CLI needs to render a completed snapshot.
 #[derive(Debug, Clone)]
@@ -128,10 +135,7 @@ impl SnapshotService {
         if std::env::var(scanner::SCAN_METHOD_ENV).as_deref() != Ok("walk") {
             let root = self.root_as_stored(Self::resolve_root(raw_root)?)?;
             self.check_root_not_in_data_dir(&root)?;
-            let base = self
-                .storage
-                .baseline(&root.to_string_lossy(), &self.data_dir.to_string_lossy())?;
-            if let Some(base) = base {
+            if let Some(base) = self.journal_baseline(&root)? {
                 if let Ok(batch) = scanner::journal::read(&root, Some((base.journal, base.cursor)))
                 {
                     match self.run_journal(&root, &batch, None, &cancel) {
@@ -195,13 +199,18 @@ impl SnapshotService {
     pub fn data_dir(&self) -> &Path {
         &self.data_dir
     }
+    /// Where an incremental snapshot of `raw_root` can take up from. `None`
+    /// when there is nothing to take up, or a full read is due.
     pub fn journal_baseline(
         &self,
         raw_root: &Path,
     ) -> Result<Option<crate::scanner::journal::Baseline>> {
         let root = self.root_as_stored(Self::resolve_root(raw_root)?)?;
-        self.storage
-            .baseline(&root.to_string_lossy(), &self.data_dir.to_string_lossy())
+        let base = self
+            .storage
+            .baseline(&root.to_string_lossy(), &self.data_dir.to_string_lossy())?;
+        let now = chrono::Utc::now().timestamp_millis();
+        Ok(base.filter(|b| (0..FULL_READ_EVERY_MS).contains(&(now - b.full_at_ms))))
     }
 
     pub fn run_journal(
@@ -274,6 +283,18 @@ impl SnapshotService {
                     return Ok(None);
                 }
             }
+        }
+        // No record does not mean no change while a program holds a file open.
+        if !self.storage.open_files(base.snapshot)?.is_empty() {
+            return Ok(None);
+        }
+        let files = super::incremental::recorded_files(
+            &self.storage,
+            base.snapshot,
+            &root.to_string_lossy(),
+        )?;
+        if !super::incremental::resized(&files, cancel).is_ok_and(|dirs| dirs.is_empty()) {
+            return Ok(None);
         }
         let volume = crate::volume::space_of(&root);
         if cancel.load(Ordering::SeqCst) {
@@ -420,14 +441,65 @@ impl SnapshotService {
             scan_method: Some(result.method.as_str().to_string()),
         };
         let policy = self.data_dir.to_string_lossy();
+        let batch = batch.filter(|b| {
+            result.summary.skipped_count == 0
+                && !result.identities.is_empty()
+                && scanner::volume_of(root).is_ok_and(|volume| volume == b.volume)
+        });
+        let kept = match batch {
+            Some(b) => self.still_open(&input.root_path, b, &result.identities, created_at_ms)?,
+            None => None,
+        };
         let checkpoint = batch
-            .filter(|b| {
-                result.summary.skipped_count == 0
-                    && !result.identities.is_empty()
-                    && scanner::volume_of(root).is_ok_and(|volume| volume == b.volume)
-            })
-            .map(|b| (b, result.identities.as_slice(), policy.as_ref()));
-        self.storage.save_checkpoint(&input, &extras, checkpoint)
+            .zip(kept.as_ref())
+            .map(|(batch, (open, full_at_ms))| Checkpoint {
+                batch,
+                identities: &result.identities,
+                policy: &policy,
+                open,
+                full_at_ms: *full_at_ms,
+            });
+        self.storage
+            .save_checkpoint(&input, &extras, checkpoint.as_ref())
+    }
+
+    /// The files in the root that programs hold open after `batch`, and when
+    /// the volume index was last read in full. `None` when the batch does not
+    /// take up where the last checkpoint ended: nothing can build on it.
+    pub(super) fn still_open(
+        &self,
+        root: &str,
+        batch: &Batch,
+        identities: &[u64],
+        now_ms: i64,
+    ) -> Result<Option<(Vec<OpenFile>, i64)>> {
+        let base = self
+            .storage
+            .baseline(root, &self.data_dir.to_string_lossy())?
+            .filter(|b| b.volume == batch.volume && b.journal == batch.journal);
+        let mut open: HashMap<u64, OpenFile> = HashMap::new();
+        if let Some(base) = &base {
+            let known = self.storage.open_files(base.snapshot)?;
+            open.extend(known.into_iter().map(|f| (f.file, f)));
+        }
+        let full_at_ms = match (&batch.open, base) {
+            (Some(found), _) => {
+                scanner::journal::take_over(&mut open, found);
+                now_ms
+            }
+            (None, Some(base)) if base.cursor == batch.start => {
+                scanner::journal::follow(&mut open, &batch.changes);
+                base.full_at_ms
+            }
+            _ => return Ok(None),
+        };
+        if !open.is_empty() {
+            // A day's margin: the clock may have been set since.
+            let oldest = scanner::journal::booted_ms(now_ms) - 24 * 60 * 60 * 1000;
+            let inside: HashSet<u64> = identities.iter().copied().collect();
+            open.retain(|_, f| f.time_ms >= oldest && inside.contains(&f.parent));
+        }
+        Ok(Some((open.into_values().collect(), full_at_ms)))
     }
 
     /// Build a status report without materializing storage (no DB → not
