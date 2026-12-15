@@ -273,8 +273,8 @@ the Windows installer, and how the code is laid out.
 
 ## Storage upgrade
 
-This version automatically migrates the shared snapshot database to schema
-v7 when it opens it. Earlier binaries cannot open v7. If you need to roll
+0.6.0 migrates the shared snapshot database to schema v7 the first time it
+opens it. 0.5.0 and earlier cannot open v7. If you need to roll
 back, close the app and CLI and back up the data directory before upgrading.
 Use matching versions of the CLI and desktop app. See the
 [backend notes](docs/backend-index.md) for query and recovery details.
@@ -397,9 +397,12 @@ runs as a portability/compatibility check.
   Bin moves only what was confirmed and only into the Recycle Bin, stale
   clean-up plans, fast-scan leftovers, comparisons across scan methods,
   case-only renames).
-- **v0.5.0 (this release)**: updates from inside the desktop app (opt-in:
+- **v0.5.0**: updates from inside the desktop app (opt-in:
   it checks GitHub at most once a day only if you allow it; signed
   updates, installed after a confirmation).
+- **v0.6.0 (this release)**: faster pages; fast scans that take up from the
+  last one through the NTFS change journal; fixes for the window opened from
+  the tray and for the space page. Upgrades the database, one way.
 - Next: notifications when something grows fast or a drive is nearly full;
   automatic, opt-in snapshot retention; opt-in file-level attribution for small directories; more `--since`
   units; scheduled retention (explicit, user-approved); Windows
