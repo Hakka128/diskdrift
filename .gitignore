@@ -5,3 +5,6 @@
 
 # Local agent workspace
 .agent/
+
+# The built website (node site/build.mjs)
+/site/dist/

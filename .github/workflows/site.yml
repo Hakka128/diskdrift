@@ -1,0 +1,85 @@
+name: Website
+
+# Builds site/ and publishes it with GitHub Pages
+# (https://hakka128.github.io/diskdrift/).
+#
+# A pull request that touches site/ only builds it, so a page that does not
+# build is seen before it is merged. On main the built page is published.
+# It is published again whenever a release comes out, so the page's download
+# links follow the newest release. The GitHub Pages environment only accepts
+# deployments from main, and a release runs on its tag, so a release does not
+# deploy by itself: it starts this workflow once more on main.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - '.github/workflows/site.yml'
+  pull_request:
+    paths:
+      - 'site/**'
+      - '.github/workflows/site.yml'
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  after-release:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Build the website again on main
+        run: gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  build:
+    if: github.event_name != 'release'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The newest published release (drafts and pre-releases are not it).
+      - name: Read the latest release
+        run: gh release view --repo "$GITHUB_REPOSITORY" --json tagName,publishedAt,assets > "$RUNNER_TEMP/release.json"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Build
+        run: node site/build.mjs
+        env:
+          DD_RELEASE_GH_JSON: ${{ runner.temp }}/release.json
+
+      # Kept with the run: on a pull request it is the page to look at,
+      # on main it is what the next job publishes.
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site/dist
+
+  deploy:
+    # Only main publishes: a pull request stops after the build.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    # One deployment at a time, and one that has started is left to finish.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/configure-pages@v6
+
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v5
