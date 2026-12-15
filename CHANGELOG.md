@@ -10,7 +10,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Backend: paged directory, file, cleanup candidate and history queries and
   a bounded space summary. Fast scans can resume from an existing NTFS USN
-  journal. See [the backend notes](docs/backend-index.md) before opening a
+  journal. Files that programs keep open, such as logs, databases and disk
+  images, are measured again each time, and the whole index is still read at
+  least once a day. See [the backend notes](docs/backend-index.md) before opening a
   shared database with this version.
 - Library: `rules` explains matches against a Windows file subset of Winapp2
   and CleanerML. The [rule import example](docs/rules.md) reports unsupported

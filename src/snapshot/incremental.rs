@@ -1,6 +1,14 @@
 //! A journal is an invalidation stream, never a source of file sizes.
 //! Re-enumerate affected direct children. Any unproven condition returns
 //! InvalidData, asking the caller for a normal full index.
+//!
+//! The journal also says nothing while a program keeps writing to a file it
+//! holds open. Folders with such files are read again every time, sizes are
+//! asked of the files themselves, and the largest files on record are
+//! checked one by one. What could still slip through (a small file opened
+//! before the journal's oldest record) ends with the next full read, at
+//! most a day later (`FULL_READ_EVERY_MS` in the service).
+use crate::error::Result;
 use crate::index::{DirectFiles, FileItem};
 use crate::scanner::{
     journal::{self, Batch},
@@ -26,7 +34,6 @@ fn check(cancel: &AtomicBool) -> io::Result<()> {
 }
 
 fn affected(batch: &Batch, dirs: &HashMap<u64, usize>) -> io::Result<HashSet<usize>> {
-    let mut open = HashSet::new();
     let mut dirty = HashSet::new();
     for change in &batch.changes {
         // A rename, directory topology change or new link can invalidate the
@@ -42,17 +49,41 @@ fn affected(batch: &Batch, dirs: &HashMap<u64, usize>) -> io::Result<HashSet<usi
         {
             return Err(stale());
         }
-        if change.reason & 0x80000000 != 0 {
-            open.remove(&change.file);
-        } else {
-            open.insert(change.file);
-        }
         dirty.insert(pos);
     }
-    if !open.is_empty() {
-        return Err(stale());
-    }
     Ok(dirty)
+}
+
+/// The folders whose recorded largest files no longer have the size on
+/// record. Databases and disk images stay open for weeks, longer than the
+/// journal remembers.
+pub(super) fn resized(files: &[LargeFile], cancel: &AtomicBool) -> io::Result<HashSet<PathBuf>> {
+    let mut dirs = HashSet::new();
+    for f in files {
+        check(cancel)?;
+        let same = match journal::current_metadata(&f.dir.join(&f.name)) {
+            Ok(now) => now.len() == f.size,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+            Err(e) => return Err(e),
+        };
+        if !same {
+            dirs.insert(f.dir.clone());
+        }
+    }
+    Ok(dirs)
+}
+
+pub(super) fn recorded_files(store: &Storage, snapshot: i64, root: &str) -> Result<Vec<LargeFile>> {
+    Ok(store
+        .largest_files(snapshot, root, usize::MAX)?
+        .into_iter()
+        .map(|v| LargeFile {
+            dir: v.dir.into(),
+            name: v.name,
+            size: v.size,
+            modified_at_ms: v.modified_at_ms,
+        })
+        .collect())
 }
 
 fn load(store: &Storage, snapshot: i64) -> rusqlite::Result<(Vec<DirEntry>, Vec<u64>)> {
@@ -90,7 +121,7 @@ fn read_direct(path: &Path, id: u64, cancel: &AtomicBool) -> io::Result<Vec<File
     for item in std::fs::read_dir(path)? {
         check(cancel)?;
         let item = item?;
-        let meta = item.metadata()?;
+        let meta = journal::current_metadata(&item.path())?;
         if meta.is_symlink() || meta.is_dir() {
             continue;
         }
@@ -165,19 +196,23 @@ pub(super) fn apply(
     if entries[root_i].path != *root || old.skipped_count != 0 {
         return Err(stale());
     }
-    let dirty = affected(batch, &by_id)?;
-    let mut direct = DirectFiles::delta(base.snapshot);
-    let mut files = store
-        .largest_files(base.snapshot, key, usize::MAX)
+    let mut dirty = affected(batch, &by_id)?;
+    let mut open: HashMap<_, _> = store
+        .open_files(base.snapshot)
         .map_err(io::Error::other)?
         .into_iter()
-        .map(|v| LargeFile {
-            dir: v.dir.into(),
-            name: v.name,
-            size: v.size,
-            modified_at_ms: v.modified_at_ms,
-        })
-        .collect::<Vec<_>>();
+        .map(|f| (f.file, f))
+        .collect();
+    // Closed since: its last record is in this batch, and so is its folder.
+    journal::follow(&mut open, &batch.changes);
+    dirty.extend(open.values().filter_map(|f| by_id.get(&f.parent)));
+    let mut direct = DirectFiles::delta(base.snapshot);
+    let mut files = recorded_files(store, base.snapshot, key).map_err(io::Error::other)?;
+    let resized = resized(&files, cancel)?;
+    if !resized.is_empty() {
+        let known = entries.iter().enumerate();
+        dirty.extend(known.filter_map(|(i, e)| resized.contains(&e.path).then_some(i)));
+    }
     if !dirty.is_empty() {
         // A partial list is sufficient only if we can certify the old cutoffs.
         let complete =
@@ -328,7 +363,7 @@ mod tests {
     use super::*;
     use crate::scanner::journal::Change;
     #[test]
-    fn missing_close_and_ambiguous_identities_require_rebuild() {
+    fn an_open_file_is_read_again_and_ambiguous_identities_require_rebuild() {
         let dirs = HashMap::from([(10, 0)]);
         let mut batch = Batch {
             volume: "v".into(),
@@ -340,9 +375,12 @@ mod tests {
                 parent: 10,
                 reason: 1,
                 attributes: 0,
+                usn: 0,
+                time_ms: 0,
             }],
+            open: None,
         };
-        assert!(affected(&batch, &dirs).is_err());
+        assert_eq!(affected(&batch, &dirs).unwrap(), HashSet::from([0]));
         batch.changes[0].reason = 0x80000001;
         assert_eq!(affected(&batch, &dirs).unwrap(), HashSet::from([0]));
         for unsafe_reason in [0x1000, 0x2000, 0x10000, 0x100000] {
@@ -361,8 +399,351 @@ mod integration {
     use crate::{
         scanner::journal::Change,
         snapshot::SnapshotService,
-        storage::models::{EntryToWrite, NewSnapshot, SnapshotExtras},
+        storage::{
+            database::Checkpoint,
+            models::{EntryToWrite, LargeFileToWrite, NewSnapshot, SnapshotExtras},
+        },
     };
+    use journal::{OpenFile, OpenList};
+    use std::{fs::File, io::Write};
+
+    const CLOSED: u32 = 0x8000_0000;
+    const EXTENDED: u32 = 0x2;
+    const CREATED: u32 = 0x100;
+
+    /// One folder with a checkpoint as a full read leaves it.
+    ///
+    /// It keeps its own account of what each file holds. Asking a file opens
+    /// and closes it, and that alone brings the folder's listing up to date:
+    /// the very thing these tests must not do.
+    struct Folder {
+        _temp: tempfile::TempDir,
+        root: PathBuf,
+        id: u64,
+        data: PathBuf,
+        service: SnapshotService,
+        next: i64,
+        files: std::collections::BTreeMap<String, u64>,
+    }
+
+    impl Folder {
+        fn new() -> Folder {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().join("root");
+            std::fs::create_dir(&root).unwrap();
+            let root = SnapshotService::resolve_root(&root).unwrap();
+            let data = temp.path().join("data");
+            Folder {
+                id: journal::reference(&root).unwrap(),
+                service: SnapshotService::new(data.clone()).unwrap(),
+                _temp: temp,
+                root,
+                data,
+                next: 5,
+                files: Default::default(),
+            }
+        }
+
+        /// With as many files of 8 KiB as a snapshot records, so that no
+        /// smaller one, like the note, is on record.
+        fn crowded() -> Folder {
+            let mut d = Folder::new();
+            d.write("note.txt", 3);
+            for i in 0..LARGEST_FILES {
+                d.write(&format!("photo {i}.jpeg"), 8 << 10);
+            }
+            d
+        }
+
+        fn write(&mut self, name: &str, bytes: usize) {
+            std::fs::write(self.root.join(name), vec![b'x'; bytes]).unwrap();
+            self.files.insert(name.into(), bytes as u64);
+        }
+
+        /// Open for writing and kept open by the caller, with its reference.
+        fn open(&mut self, name: &str) -> (File, OpenFile) {
+            let f = File::create(self.root.join(name)).unwrap();
+            self.files.insert(name.into(), 0);
+            let reference = self.reference(name);
+            (f, reference)
+        }
+
+        fn grow(&mut self, name: &str, f: &mut File, kib: usize) {
+            f.write_all(&vec![b'x'; kib << 10]).unwrap();
+            *self.files.get_mut(name).unwrap() += (kib as u64) << 10;
+        }
+
+        fn total(&self) -> u64 {
+            self.files.values().sum()
+        }
+
+        fn reference(&self, name: &str) -> OpenFile {
+            OpenFile {
+                file: journal::reference(&self.root.join(name)).unwrap(),
+                parent: self.id,
+                usn: 1,
+                time_ms: chrono::Utc::now().timestamp_millis(),
+            }
+        }
+
+        fn batch(&mut self, changes: &[(OpenFile, u32)]) -> Batch {
+            let start = self.next;
+            self.next += 10;
+            Batch {
+                volume: crate::scanner::volume_of(&self.root).unwrap(),
+                journal: 42,
+                start,
+                next: self.next,
+                changes: changes
+                    .iter()
+                    .map(|&(f, reason)| Change {
+                        file: f.file,
+                        parent: f.parent,
+                        reason,
+                        attributes: 0x20,
+                        usn: start,
+                        time_ms: f.time_ms,
+                    })
+                    .collect(),
+                open: None,
+            }
+        }
+
+        fn full_read(&mut self, open: &[OpenFile], full_at_ms: i64) {
+            let total = self.total();
+            let mut largest: Vec<_> = self.files.clone().into_iter().collect();
+            largest.sort_by_key(|f| std::cmp::Reverse(f.1));
+            largest.truncate(LARGEST_FILES);
+            let path = self.root.to_string_lossy().into_owned();
+            let batch = self.batch(&[]);
+            let mut store = Storage::open(&self.data).unwrap();
+            store
+                .save_checkpoint(
+                    &NewSnapshot {
+                        created_at_ms: full_at_ms,
+                        root_path: path.clone(),
+                        total_size: total,
+                        file_count: self.files.len() as u64,
+                        dir_count: 0,
+                        scan_duration_ms: 0,
+                        skipped_count: 0,
+                        entries: vec![EntryToWrite {
+                            path: path.clone(),
+                            size: total,
+                            file_count: self.files.len() as u64,
+                            dir_count: 0,
+                        }],
+                    },
+                    &SnapshotExtras {
+                        scan_method: Some("index".into()),
+                        large_files: largest
+                            .into_iter()
+                            .map(|(name, size)| {
+                                // To the second, as the volume index is read.
+                                let file = self.root.join(&name).metadata().unwrap();
+                                let modified_at_ms = FileItem::from_metadata(name.clone(), &file)
+                                    .modified_ms
+                                    .map(|ms| ms / 1000 * 1000);
+                                LargeFileToWrite {
+                                    dir: path.clone(),
+                                    name,
+                                    size,
+                                    modified_at_ms,
+                                }
+                            })
+                            .collect(),
+                        ..Default::default()
+                    },
+                    Some(&Checkpoint {
+                        batch: &batch,
+                        identities: &[self.id],
+                        policy: &self.data.to_string_lossy(),
+                        open,
+                        full_at_ms,
+                    }),
+                )
+                .unwrap();
+        }
+
+        /// An incremental snapshot's total size, with these journal records.
+        fn snapshot(&mut self, changes: &[(OpenFile, u32)]) -> u64 {
+            let batch = self.batch(changes);
+            let out = self
+                .service
+                .run_journal(&self.root, &batch, None, &AtomicBool::new(false))
+                .unwrap();
+            out.total_size
+        }
+
+        fn open_files(&self) -> Vec<u64> {
+            let store = Storage::open(&self.data).unwrap();
+            let last = store.latest_snapshot().unwrap().unwrap().id;
+            let open = store.open_files(last).unwrap();
+            open.iter().map(|f| f.file).collect()
+        }
+    }
+
+    fn now() -> i64 {
+        chrono::Utc::now().timestamp_millis()
+    }
+
+    /// The journal logs the first write of an opening and nothing more until
+    /// the file is closed: here the record came before the full read.
+    #[test]
+    fn a_file_that_grows_while_open_is_seen_growing() {
+        let mut d = Folder::crowded();
+        let (mut log, id) = d.open("app.log");
+        d.grow("app.log", &mut log, 1);
+        d.full_read(&[id], now());
+
+        for _ in 0..2 {
+            d.grow("app.log", &mut log, 2);
+            assert_eq!(d.snapshot(&[]), d.total());
+            assert_eq!(d.open_files(), [id.file], "still open");
+        }
+
+        d.grow("app.log", &mut log, 1);
+        drop(log);
+        assert_eq!(d.snapshot(&[(id, CLOSED | EXTENDED)]), d.total());
+        assert!(d.open_files().is_empty(), "closed");
+        assert_eq!(d.snapshot(&[]), d.total());
+        assert!(
+            d.service.unchanged_from().is_some(),
+            "nothing to read again"
+        );
+    }
+
+    /// Opened after the full read: its one record is in a later batch.
+    #[test]
+    fn a_file_opened_after_the_checkpoint_is_followed_until_it_closes() {
+        let mut d = Folder::crowded();
+        d.full_read(&[], now());
+        let (mut download, id) = d.open("video.part");
+        d.grow("video.part", &mut download, 1);
+        assert_eq!(d.snapshot(&[(id, CREATED | EXTENDED)]), d.total());
+        for _ in 0..2 {
+            d.grow("video.part", &mut download, 2);
+            assert_eq!(d.snapshot(&[]), d.total());
+        }
+    }
+
+    /// A folder listing shows an open file at the size it had when it was
+    /// last closed. The journal no longer knows that this one is open.
+    #[test]
+    fn a_neighbours_change_does_not_shrink_an_open_file() {
+        let mut d = Folder::crowded();
+        let (mut log, _) = d.open("app.log");
+        d.grow("app.log", &mut log, 5);
+        d.full_read(&[], now());
+        d.write("note.txt", 6);
+        let note = d.reference("note.txt");
+        assert_eq!(d.snapshot(&[(note, CLOSED | EXTENDED)]), d.total());
+    }
+
+    /// A database opened weeks ago: its record has left the journal.
+    #[test]
+    fn a_recorded_largest_file_is_checked_without_any_record() {
+        let mut d = Folder::new();
+        let (mut db, _) = d.open("mail.db");
+        d.grow("mail.db", &mut db, 2 << 10);
+        d.full_read(&[], now());
+        assert_eq!(d.snapshot(&[]), d.total());
+        assert!(d.service.unchanged_from().is_some());
+        d.grow("mail.db", &mut db, 1 << 10);
+        assert_eq!(d.snapshot(&[]), 3 << 20);
+    }
+
+    /// One of the recorded files is gone: its folder changed, no more.
+    #[test]
+    fn a_deleted_largest_file_does_not_ask_for_a_full_read() {
+        let mut d = Folder::new();
+        d.write("a.bin", 5_000);
+        d.write("b.bin", 3_000);
+        let a = d.reference("a.bin");
+        d.full_read(&[], now());
+        std::fs::remove_file(d.root.join("a.bin")).unwrap();
+        d.files.remove("a.bin");
+        assert_eq!(d.snapshot(&[(a, CLOSED | 0x200)]), 3_000);
+    }
+
+    #[test]
+    fn a_full_read_is_due_after_a_day() {
+        let day = 24 * 60 * 60 * 1000;
+        for (age, due) in [
+            (0, false),
+            (day - 60_000, false),
+            (day, true),
+            (-60_000, true),
+        ] {
+            let mut d = Folder::new();
+            d.full_read(&[], now() - age);
+            let base = d.service.journal_baseline(&d.root).unwrap();
+            assert_eq!(base.is_none(), due, "{age} ms after the last one");
+        }
+        // Incremental snapshots in between do not put it off.
+        let mut d = Folder::new();
+        let at = now() - 1_000;
+        d.full_read(&[], at);
+        d.snapshot(&[]);
+        d.write("a.txt", 1);
+        let a = d.reference("a.txt");
+        assert_eq!(d.snapshot(&[(a, CLOSED | CREATED)]), 1);
+        let base = d.service.journal_baseline(&d.root).unwrap().unwrap();
+        assert_eq!(base.full_at_ms, at);
+    }
+
+    #[test]
+    fn open_files_outlast_the_journal_but_not_the_session() {
+        let mut d = Folder::new();
+        let root = d.root.to_string_lossy().into_owned();
+        let file = |file, parent, time_ms| OpenFile {
+            file,
+            parent,
+            usn: 10 * file as i64,
+            time_ms,
+        };
+        let found = |files| Some(OpenList { from: 15, files });
+        let known = file(1, d.id, now());
+        d.full_read(&[known], now());
+        let ids = [d.id];
+        let list = |d: &Folder, b: &Batch| {
+            let kept = d.service.still_open(&root, b, &ids, 99).unwrap();
+            kept.map(|(open, at)| {
+                let mut files: Vec<u64> = open.iter().map(|f| f.file).collect();
+                files.sort_unstable();
+                (files, at)
+            })
+        };
+        // A full read whose journal no longer holds the record of file 1.
+        let mut mark = d.batch(&[]);
+        mark.open = found(vec![
+            file(2, d.id, now()),
+            file(3, d.id ^ 1, now()), // in another folder
+        ]);
+        let kept = d.service.still_open(&root, &mark, &ids, now()).unwrap();
+        let mut files: Vec<u64> = kept.unwrap().0.iter().map(|f| f.file).collect();
+        files.sort_unstable();
+        assert_eq!(files, [1, 2]);
+        // Open before Windows started: closed by now, whatever the journal says.
+        mark.open = found(vec![file(4, d.id, 0)]);
+        let kept = d.service.still_open(&root, &mark, &ids, now()).unwrap();
+        assert_eq!(kept.unwrap().0, [known]);
+        // The journal goes back to the record of file 1, and the search did
+        // not find it open: it has been closed.
+        mark.open = Some(OpenList {
+            from: 0,
+            files: vec![],
+        });
+        assert_eq!(list(&d, &mark), Some((vec![], 99)));
+        // Another journal: nothing carries over.
+        mark.journal += 1;
+        mark.open = found(vec![]);
+        assert_eq!(list(&d, &mark), Some((vec![], 99)));
+        // A replay that does not take up where the checkpoint ended.
+        mark.open = None;
+        assert_eq!(list(&d, &mark), None);
+    }
+
     #[test]
     fn case_only_root_rename_allows_a_direct_reread_of_the_stored_path() {
         let temp = tempfile::tempdir().unwrap();
@@ -420,6 +801,7 @@ mod integration {
             start: 5,
             next: 5,
             changes: vec![],
+            open: None,
         };
         let mut store = Storage::init(&data).unwrap();
         let extras = SnapshotExtras {
@@ -428,7 +810,17 @@ mod integration {
         };
         let policy = data.to_string_lossy();
         store
-            .save_checkpoint(&nd, &extras, Some((&b, &[id, sibling_id], &policy)))
+            .save_checkpoint(
+                &nd,
+                &extras,
+                Some(&Checkpoint {
+                    batch: &b,
+                    identities: &[id, sibling_id],
+                    policy: &policy,
+                    open: &[],
+                    full_at_ms: 10,
+                }),
+            )
             .unwrap();
         drop(store);
         let cancel = AtomicBool::new(false);
@@ -442,6 +834,8 @@ mod integration {
             parent: id,
             reason: 0x80000100,
             attributes: 0,
+            usn: 0,
+            time_ms: 0,
         });
         b.next = 11;
         let out = service.run_journal(&root, &b, None, &cancel).unwrap();

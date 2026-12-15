@@ -4,7 +4,7 @@
 //! power-loss-safe, documented in DESIGN §5), foreign keys enforced, a busy
 //! timeout for the rare concurrent reader, and a migration header when opened.
 //!
-//! Schema (v6): `snapshots` (one row per scan, with the volume's size and
+//! Schema (v7): `snapshots` (one row per scan, with the volume's size and
 //! free space when known), `paths` (each distinct directory path once),
 //! `entries` (one row per directory per snapshot, keyed by
 //! `(snapshot_id, path_id)`) and `large_files` (a snapshot's largest files).
@@ -26,10 +26,22 @@ use super::models::{
     SnapshotRecord, VolumePoint, VolumeSpace,
 };
 
-// Never resume a preview checkpoint made with timestamp bits as reason
-// flags. A policy mismatch forces one fresh baseline without changing history.
+// Never resume a preview checkpoint: v2 took timestamp bits for reason flags,
+// v3 did not keep the files that were open. A policy mismatch forces one fresh baseline without changing history.
 fn checkpoint_policy(excluded: &str) -> String {
-    format!("usn-v3|{excluded}")
+    format!("usn-v4|{excluded}")
+}
+
+/// Where the next incremental snapshot of a root can take up from.
+pub(crate) struct Checkpoint<'a> {
+    pub batch: &'a crate::scanner::journal::Batch,
+    /// One directory reference per entry of the snapshot, in its order.
+    pub identities: &'a [u64],
+    /// The data directory, which the scan left out.
+    pub policy: &'a str,
+    /// Files in the root that were changed and not closed yet.
+    pub open: &'a [crate::scanner::journal::OpenFile],
+    pub full_at_ms: i64,
 }
 
 /// Handle to the DiskDrift database.
@@ -121,7 +133,7 @@ impl Storage {
         &mut self,
         input: &NewSnapshot,
         extras: &SnapshotExtras,
-        checkpoint: Option<(&crate::scanner::journal::Batch, &[u64], &str)>,
+        checkpoint: Option<&Checkpoint<'_>>,
     ) -> Result<i64> {
         use crate::storage::models::u64_to_i64;
         let tx = self
@@ -150,7 +162,14 @@ impl Storage {
         let id = tx.last_insert_rowid();
 
         {
-            if let Some((batch, ids, policy)) = checkpoint {
+            if let Some(&Checkpoint {
+                batch,
+                identities: ids,
+                policy,
+                open,
+                full_at_ms,
+            }) = checkpoint
+            {
                 if ids.len() != input.entries.len() || ids.is_empty() {
                     return Err(rusqlite::Error::InvalidQuery.into());
                 }
@@ -161,16 +180,24 @@ impl Storage {
                     .ok_or(rusqlite::Error::InvalidQuery)?;
                 tx.execute("DELETE FROM journal_roots WHERE snapshot_id IN (SELECT id FROM snapshots WHERE root_path=?1)",[&input.root_path])?;
                 tx.execute(
-                    "INSERT INTO journal_roots VALUES(?1,?2,?3,?4,?5,?6)",
+                    "INSERT INTO journal_roots
+                       (snapshot_id,volume,journal,cursor,root_ref,policy,full_at)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7)",
                     rusqlite::params![
                         id,
                         batch.volume,
                         batch.journal as i64,
                         batch.next,
                         ids[root_id] as i64,
-                        checkpoint_policy(policy)
+                        checkpoint_policy(policy),
+                        full_at_ms
                     ],
                 )?;
+                let mut save_open =
+                    tx.prepare("INSERT INTO journal_open VALUES(?1,?2,?3,?4,?5)")?;
+                for f in open {
+                    save_open.execute((id, f.file as i64, f.parent as i64, f.usn, f.time_ms))?;
+                }
             }
             let mut save_ref = tx.prepare("INSERT INTO journal_dirs VALUES(?1,?2,?3)")?;
             let mut find_path = tx.prepare("SELECT id FROM paths WHERE path = ?1")?;
@@ -216,8 +243,8 @@ impl Storage {
                         }
                     }
                 };
-                if let Some((_, ids, _)) = checkpoint {
-                    save_ref.execute((id, ids[i] as i64, path_id))?;
+                if let Some(checkpoint) = checkpoint {
+                    save_ref.execute((id, checkpoint.identities[i] as i64, path_id))?;
                 }
                 insert_entry.execute(rusqlite::params![
                     id,
@@ -266,7 +293,8 @@ impl Storage {
         Ok(self
             .conn
             .query_row(
-                "SELECT j.snapshot_id,j.volume,j.journal,j.cursor,j.root_ref FROM journal_roots j
+                "SELECT j.snapshot_id,j.volume,j.journal,j.cursor,j.root_ref,j.full_at
+             FROM journal_roots j
             WHERE j.snapshot_id=(SELECT MAX(id) FROM snapshots WHERE root_path=?1)
              AND j.policy=?2",
                 (root, checkpoint_policy(policy)),
@@ -277,10 +305,30 @@ impl Storage {
                         journal: r.get::<_, i64>(2)? as u64,
                         cursor: r.get(3)?,
                         root_ref: r.get::<_, i64>(4)? as u64,
+                        full_at_ms: r.get(5)?,
                     })
                 },
             )
             .optional()?)
+    }
+
+    /// The files a checkpoint keeps as changed and not closed yet.
+    pub(crate) fn open_files(
+        &self,
+        snapshot: i64,
+    ) -> Result<Vec<crate::scanner::journal::OpenFile>> {
+        let mut q = self
+            .conn
+            .prepare("SELECT reference,parent,usn,time FROM journal_open WHERE snapshot_id=?1")?;
+        let rows = q.query_map([snapshot], |r| {
+            Ok(crate::scanner::journal::OpenFile {
+                file: r.get::<_, i64>(0)? as u64,
+                parent: r.get::<_, i64>(1)? as u64,
+                usn: r.get(2)?,
+                time_ms: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Copy a verified, unchanged generation within SQLite. The immutable
@@ -336,7 +384,9 @@ impl Storage {
             (id, base.snapshot),
         )?;
         tx.execute(
-            "INSERT INTO journal_roots SELECT ?1, volume, journal, ?2, root_ref, policy
+            "INSERT INTO journal_roots
+               (snapshot_id, volume, journal, cursor, root_ref, policy, full_at)
+             SELECT ?1, volume, journal, ?2, root_ref, policy, full_at
              FROM journal_roots WHERE snapshot_id = ?3",
             (id, batch.next, base.snapshot),
         )?;

@@ -234,7 +234,7 @@ fn fresh_database_reaches_latest_version() {
     let td = TempDir::new().unwrap();
     let data_dir = td.path().join("data");
     let storage = Storage::init(&data_dir).unwrap();
-    assert_eq!(latest_version(), 6);
+    assert_eq!(latest_version(), 7);
     assert_eq!(
         schema_version(storage.connection()).unwrap(),
         latest_version()

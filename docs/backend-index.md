@@ -94,20 +94,24 @@ Schema v6 adds indexed parent keys to directory paths and optional NTFS
 checkpoints. Existing snapshots keep their original file samples. Back up
 the data directory before upgrading if you need an older binary. The stored
 parent key selects candidates only. The path and direct relationship are
-checked before returning a row.
+checked before returning a row. Schema v7 adds the files that were open at
+a checkpoint (references, a journal position and a time, no names) and when the volume index was
+last read in full.
 
-The optional desktop helper uses protocol 3 for journal hints and responses.
+The optional desktop helper uses protocol 4 for journal hints and responses.
 Older helpers can still provide full indexes. To enable incremental reads,
 choose **Settings → Fast scan → Allow again** and approve the Windows prompt.
-This also replaces preview protocol 2 helpers that misread the USN reason.
-Checkpoints created by that decoder require a fresh full index once.
+This also replaces preview helpers: protocol 2 misread the USN reason and
+protocol 3 did not tell which files are open. Their checkpoints require a
+fresh full index once.
 Past snapshots are preserved. A new scan cannot repair old history.
 The CLI can use the journal when it already has volume access. Forced walks
 skip the journal. There is no elevation prompt in the query path and no
 attempt to enable, resize or reset a journal.
 
 The journal invalidates directories. Its records carry no file sizes.
-Only identifiers, reason flags and attributes leave the journal reader.
+Only identifiers, reason flags, attributes and times leave the journal
+reader.
 The database stores directory references and a checkpoint in the same
 transaction as the snapshot. A full read records its starting watermark.
 An unchanged root copies the previous snapshot in SQLite. Otherwise the
@@ -115,6 +119,25 @@ scanner re-reads affected directories, updates ancestors and verifies
 whether the existing largest-file samples are sufficient. A new snapshot
 still needs its own directory rows. Incremental I/O does not make a
 complete snapshot write constant time.
+
+**Files kept open.** NTFS logs each kind of change once per opening of a
+file. A program that keeps a log or a database open and goes on writing
+leaves one record, and the next when it closes the file. A folder listing is
+no help: it shows the size the file had when it was last closed. So:
+
+- A checkpoint keeps the files in the root that were changed and not closed
+  yet. A full read finds them in what the journal still holds, and later
+  records keep the list up to date. Their folders are read again by every
+  incremental scan, until the closing record.
+- Sizes are asked of each file itself, not taken from the listing. This
+  requests no access to the content and does not get in the way of the
+  program using the file.
+- The largest files on record are checked in every incremental scan. Disk
+  images and databases stay open longer than the journal remembers.
+- An incremental scan takes up from a full read at most 24 hours old. What
+  could still be missed is the growth of a file that is not among the
+  largest on record and was opened before the journal's oldest record at the
+  first checkpoint. The next full read puts it right.
 
 Gaps, changed identity, unsupported records, large journal ranges, hard
 links, topology changes and unprovable rankings require a fresh index or

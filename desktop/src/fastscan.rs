@@ -16,7 +16,7 @@
 //!   it.
 //!
 //! Empty request filenames specify fixed drive letters, a nonce and
-//! optional numeric USN checkpoints. Protocol 3 can return a bounded list
+//! optional numeric USN checkpoints. Since protocol 3 it can return a bounded list
 //! of changes without names instead of the full drive index. The helper
 //! writes only in its protected index folder. The app,
 //! with ordinary rights, builds its snapshots from those files and deletes
@@ -57,7 +57,7 @@ const VERSION_FILE: &str = "version.txt";
 /// What the installed helper speaks: the request and answer files it
 /// reads and writes. Raised only when that changes, so updating the app
 /// does not ask for administrator rights again each time.
-const HELPER_PROTOCOL: &str = "protocol 3";
+const HELPER_PROTOCOL: &str = "protocol 4";
 use diskdrift::scanner::journal;
 #[derive(Default)]
 pub struct Batch {
@@ -95,8 +95,9 @@ fn hints<'a>(names: impl Iterator<Item = &'a str>, nonce: &str) -> Hints {
     out
 }
 
-/// Protocol 1 (including 0.4.x) only returns full indexes. Protocol 2
-/// decoded the timestamp as the reason. Both need an explicit upgrade.
+/// Protocol 1 (0.4.x and 0.5.x) only returns full indexes. Protocol 2
+/// decoded the timestamp as the reason. Protocol 3 did not tell which files
+/// are still open. All need an explicit upgrade.
 fn speaks_our_protocol(version_file: &str) -> bool {
     version_file.trim() == HELPER_PROTOCOL
 }
@@ -1075,7 +1076,7 @@ mod imp {
                 let incremental = delta.is_some();
                 if let Some(batch) = delta.or_else(|| journal::read(&root, None).ok()) {
                     if let Ok(json) = serde_json::to_string(&batch) {
-                        journals.push_str(&format!("journal-v3-{letter}={json}\n"));
+                        journals.push_str(&format!("journal-v4-{letter}={json}\n"));
                         if incremental {
                             results.push((letter, Ok(())));
                             continue;
@@ -1171,7 +1172,7 @@ mod imp {
                 continue;
             }
             let file = index.join(format!("{letter}.ddix"));
-            let prefix = format!("journal-v3-{letter}=");
+            let prefix = format!("journal-v4-{letter}=");
             if let Some(batch) = note
                 .lines()
                 .find_map(|s| s.strip_prefix(&prefix))
@@ -1322,8 +1323,12 @@ mod tests {
         store
             .connection()
             .execute(
-                "INSERT INTO journal_roots VALUES(?1, 'vol', 42, 123, 5, ?2)",
-                (snap.snapshot_id, format!("usn-v3|{}", data.display())),
+                "INSERT INTO journal_roots VALUES(?1, 'vol', 42, 123, 5, ?2, ?3)",
+                (
+                    snap.snapshot_id,
+                    format!("usn-v4|{}", data.display()),
+                    snap.created_at_ms,
+                ),
             )
             .unwrap();
         let letters = BTreeSet::from([letter]);
@@ -1331,7 +1336,14 @@ mod tests {
             journal_hints(&data, std::slice::from_ref(&new), &letters),
             Hints::from([(letter, (42, 123))])
         );
-        assert!(journal_hints(&data, &[new.clone(), new], &letters).is_empty());
+        assert!(journal_hints(&data, &[new.clone(), new.clone()], &letters).is_empty());
+
+        // A day after the last full read, the next one is due: no hint.
+        store
+            .connection()
+            .execute("UPDATE journal_roots SET full_at = full_at - 86400000", [])
+            .unwrap();
+        assert!(journal_hints(&data, &[new], &letters).is_empty());
     }
 
     #[test]
@@ -1353,7 +1365,8 @@ mod tests {
         assert!(!speaks_our_protocol("0.4.0"));
         assert!(!speaks_our_protocol("0.4.1\r\n"));
         assert!(!speaks_our_protocol("protocol 2\n"), "old USN decoder");
-        assert!(speaks_our_protocol("protocol 3\r\n"));
+        assert!(!speaks_our_protocol("protocol 3\n"), "no open files");
+        assert!(speaks_our_protocol("protocol 4\r\n"));
         assert!(!speaks_our_protocol("protocol 0"));
         assert!(!speaks_our_protocol("0.3.9"));
         assert!(!speaks_our_protocol(""));

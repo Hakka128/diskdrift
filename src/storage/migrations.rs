@@ -113,6 +113,17 @@ const MIGRATIONS: &[&str] = &[
        PRIMARY KEY(snapshot_id,reference)
      ) WITHOUT ROWID;
      CREATE INDEX idx_snapshots_root_id ON snapshots(root_path,id);",
+    // v7. Files a program had changed and still kept open at a checkpoint:
+    // NTFS logs no further growth of them until they are closed. Directory
+    // and file references only, no names. `full_at` is when the whole volume
+    // index was last read.
+    "ALTER TABLE journal_roots ADD COLUMN full_at INTEGER NOT NULL DEFAULT 0;
+     CREATE TABLE journal_open (
+       snapshot_id INTEGER NOT NULL REFERENCES journal_roots(snapshot_id) ON DELETE CASCADE,
+       reference INTEGER NOT NULL, parent INTEGER NOT NULL,
+       usn INTEGER NOT NULL, time INTEGER NOT NULL,
+       PRIMARY KEY(snapshot_id,reference)
+     ) WITHOUT ROWID;",
 ];
 
 // Stable FNV-1a over the same prefix as SQLite LIKE. This is a candidate
