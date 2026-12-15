@@ -27,7 +27,6 @@ export default {
   film_title: '<span>45 秒</span><span>看完</span>',
   film_text:
     '一段用示例数据拍的短片：磁盘悄悄变满，DiskDrift 告诉你是哪个目录变大了、从哪天开始、现在是谁占着空间、磁盘哪天会满。',
-  film_caption: '45 秒，有配乐。',
   film_play: '播放短片',
   film_label: 'DiskDrift 短片：45 秒，用示例数据演示这个应用',
   film_fallback: '下载短片（MP4）',

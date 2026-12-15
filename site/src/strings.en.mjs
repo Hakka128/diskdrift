@@ -28,7 +28,6 @@ export default {
   film_title: 'The <span>45-second</span> version',
   film_text:
     'A short film of the app on sample data: a disk fills up, and DiskDrift shows which folder grew, since when, what takes the room now, and when the drive will be full.',
-  film_caption: '45 seconds, with music.',
   film_play: 'Play the film',
   film_label: 'DiskDrift in 45 seconds: a short film of the app on sample data',
   film_fallback: 'Download the film (MP4)',
