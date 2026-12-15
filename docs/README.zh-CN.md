@@ -2,7 +2,7 @@
 
 普通磁盘分析工具告诉你现在什么最大；DiskDrift 记录目录大小随时间的变化，告诉你什么变大了。
 
-> v0.5.0 · Windows x86_64
+> v0.6.0 · Windows x86_64
 > [官网](https://hakka128.github.io/diskdrift/zh/) · [English README](../README.md)
 
 DiskDrift 有两种用法：
@@ -20,14 +20,14 @@ DiskDrift 有两种用法：
 
 ### 安装
 
-1. 打开[发布页](https://github.com/Hakka128/diskdrift/releases/latest)，下载 `DiskDrift_0.5.0_x64-setup.exe`。
+1. 打开[发布页](https://github.com/Hakka128/diskdrift/releases/latest)，下载 `DiskDrift_0.6.0_x64-setup.exe`。
 2. 双击运行。安装包没有代码签名，Windows 可能提示“Windows 已保护你的电脑”：点“更多信息”，再点“仍要运行”。
 3. 按提示装完。它只给当前用户安装，不需要管理员权限。
 
-想确认下载的文件完好，可以在 PowerShell 里算它的 SHA-256，和旁边 `DiskDrift_0.5.0_x64-setup.sha256` 里的值比对：
+想确认下载的文件完好，可以在 PowerShell 里算它的 SHA-256，和旁边 `DiskDrift_0.6.0_x64-setup.sha256` 里的值比对：
 
 ```powershell
-Get-FileHash .\DiskDrift_0.5.0_x64-setup.exe
+Get-FileHash .\DiskDrift_0.6.0_x64-setup.exe
 ```
 
 ### 第一次打开
@@ -101,6 +101,7 @@ Get-FileHash .\DiskDrift_0.5.0_x64-setup.exe
 ### 升级和卸载
 
 - 在应用里更新（0.5.0 起）：有新版本时，窗口底部会出现提示条（要打开自动检查，或者在设置的“关于”里点“检查更新”）。点“查看更新”看这次更新了什么，点“下载并更新”开始下载，下载时可以取消。下载好后会核对签名，签名不对就放弃、不安装。点“重启并更新”，应用会关掉、装好新版本再自动打开；快照、设置、自动快照、开机启动和快速扫描的授权都会留着。也可以点“以后”，下次再更新。
+- 升级到 0.6.0 要知道两件事。第一，第一次打开时会自动升级数据库，快照都保留，但之后 0.5.0 和更早的版本就打不开它了，所以桌面应用和命令行工具要一起更新。想保留退路，就先退出 DiskDrift（托盘里也要退出），把数据文件夹复制一份，位置在“设置 → 数据”里能看到。第二，开着快速扫描的话，到“设置 → 快速扫描”点一次“重新授权”。授权之前照常能快速扫描，只是每次都读整个盘的索引。
 - 手动升级：直接运行新版本的安装包。从旧版本升级上来后第一次打开，会有一次简短的引导，只列出新增的设置（语言，以及还没开的快速扫描、每天自动拍和自动检查新版本），一页一项，可以跳过。安装程序发现已经装过时，会让你在“安装前卸载”和“请勿卸载”之间选，选“请勿卸载”。选了“安装前卸载”，自动快照和开机启动会被关掉，装完要到设置页重新打开。两种选法都不影响快照数据。
 - 卸载：在 Windows 的“设置 → 应用 → 已安装的应用”里卸载 DiskDrift。卸载会删除程序、快捷方式、开机启动项和自动快照的计划任务，快照数据库会留下（命令行工具也用它）。卸载程序里“删除应用程序数据”的勾选只清理界面缓存，不删快照。要连快照一起删，卸载前先在设置页记下数据文件夹的位置，卸载后把它删掉。
 
@@ -133,7 +134,7 @@ cargo run -p diskdrift-desktop
 从 [DiskDrift Releases](https://github.com/Hakka128/diskdrift/releases) 下载 Windows 压缩包：
 
 ```
-diskdrift-v0.5.0-x86_64-pc-windows-msvc.zip
+diskdrift-v0.6.0-x86_64-pc-windows-msvc.zip
 ```
 
 解压到任意目录，在该目录打开 PowerShell（`Shift` + 右键 → "在终端中打开"）：

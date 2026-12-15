@@ -6,39 +6,60 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Added
+## [0.6.0] — 2026-12-15
 
-- Backend: paged directory, file, cleanup candidate and history queries and
-  a bounded space summary. Fast scans can resume from an existing NTFS USN
-  journal. Files that programs keep open, such as logs, databases and disk
-  images, are measured again each time, and the whole index is still read at
-  least once a day. See [the backend notes](docs/backend-index.md) before opening a
-  shared database with this version.
-- Library: `rules` explains matches against a Windows file subset of Winapp2
-  and CleanerML. The [rule import example](docs/rules.md) reports unsupported
-  entries without scanning the machine.
+Faster pages and, for many folders, snapshots in milliseconds. **The first
+start upgrades the database to schema v7, and 0.5.0 and earlier can no longer
+open it.** Your snapshots are kept. To be able to go back, close DiskDrift
+and copy the data folder first (设置 → 数据 shows where it is).
 
 ### Changed
 
+- Pages open faster. On a database of 800,000 folders and 15 snapshots,
+  comparing two snapshots went from 435 ms to 7 ms and drilling into a folder
+  from 295 ms to 8 ms.
+- The first start upgrades the database once (1.7 s for 291 MB, which grew to
+  321 MB). Earlier versions cannot open it afterwards, so update the desktop
+  app and the command-line tool together.
+- Desktop app: fast scans ask for administrator rights once more (设置 →
+  快速扫描 → 重新授权). Until then they go on reading the whole drive index.
 - Folders with thousands of direct subfolders open faster: working out what
-  grew in one with 34,000 takes about half the time (measured on Windows).
+  grew in one with 34,000 takes about half the time.
+
+### Added
+
+- Fast scans take up where the last one ended: Windows' own change journal
+  (the NTFS USN journal) names the folders that changed, and only those are
+  read again. A snapshot of such a folder takes milliseconds instead of
+  seconds. Files that programs keep open, such as logs, databases and disk
+  images, are measured again each time, and the whole index is still read at
+  least once a day. Folders holding hard-linked files, which package managers
+  like npm and pnpm make in large numbers, are read in full as before.
+  DiskDrift only reads the journal and never creates or changes it. See
+  [the backend notes](docs/backend-index.md).
 
 ### Fixed
 
-- Fast scans now read USN change reasons from the correct field, flag
-  older helpers for reauthorization and keep the same checkpoint lookup
-  after a case-only root rename. Incremental scans preserve cached summaries
-  for unchanged directories. Hiding the window in the tray retains direct
-  file summaries and releases temporary query pages.
 - Desktop app: opened from the tray, the window could go on showing the
   snapshot from before it was closed, although a newer automatic one was
   there. It now loads the newest every time.
 - Desktop app: in the space view, a folder with a tiny share no longer
   sticks out past the right or bottom edge of the map.
+- Fast scans: a folder made just after the drive index was read could, in
+  rare cases, be taken for a deleted one that had the same number. It is now
+  scanned folder by folder.
 - Release workflow: the command-line tool's Windows download is a real zip.
   Up to 0.4.1 it was a tar file named `.zip`, which File Explorer and
   PowerShell cannot open; the 0.5.0 zip was repackaged from the same
   program before that release was published.
+
+### For developers
+
+- Desktop backend: paged directory, file, cleanup candidate and history
+  queries and a bounded space summary. No page uses them yet.
+- Library: `rules` explains matches against a Windows file subset of Winapp2
+  and CleanerML. The [rule import example](docs/rules.md) reports unsupported
+  entries without scanning the machine. Nothing is cleaned up.
 
 ### Documentation
 
