@@ -25,6 +25,14 @@ export default {
 
   shot_open: 'Open it at full size',
 
+  film_title: 'The <span>45-second</span> version',
+  film_text:
+    'A short film of the app on sample data: a disk fills up, and DiskDrift shows which folder grew, since when, what takes the room now, and when the drive will be full.',
+  film_caption: '45 seconds, with music.',
+  film_play: 'Play the film',
+  film_label: 'DiskDrift in 45 seconds: a short film of the app on sample data',
+  film_fallback: 'Download the film (MP4)',
+
   since_title: 'Since when?',
   since_text:
     'Open any folder to see its size at every snapshot. In this sample, Docker crept along near 21 GB, then started climbing a week ago. The table under the chart goes one level down: the <span class="mono">wsl</span> folder accounts for almost all of it.',

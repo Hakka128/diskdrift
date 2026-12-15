@@ -20,6 +20,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   downloads of the newest release. GitHub Pages publishes it from
   `.github/workflows/site.yml` at <https://hakka128.github.io/diskdrift/>,
   and the README and the Chinese manual link to it.
+- The website shows the 45-second film of the app, in each language, above
+  the screenshots.
 - README: an animated demo of the desktop app (sample data) replaces the
   overview screenshot, and the download table no longer says the app is in
   Simplified Chinese only: it is in English too, since 0.4.0.

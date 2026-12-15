@@ -27,6 +27,7 @@ nothing.
 | `src/overview.mjs` | The overview page at the top: the app's overview rebuilt on sample data, with the app's own wording and arithmetic (`desktop/ui/app.js`). The build uses it to write the 7-day view into the page; the page uses it to answer the period buttons. |
 | `src/app.js` | The period buttons, and when things move: the bars growing and the big figure counting up, blocks arriving as they scroll into view, the ink marks, the commands typing themselves. How they move is in `src/styles.css` under "movement". |
 | `src/assets/shots/` | Screenshots of the app on sample data, per language. |
+| `src/assets/film/` | The 45-second film, per language, and its poster (the film's frame 50). |
 | `release.json` | The release the page offers when you build it yourself. |
 | `build.mjs` | Writes `site/dist` (not committed). |
 
@@ -59,5 +60,10 @@ is only what a build on your own computer uses; update it when you like.
   window without its sidebar), saved as WebP 2400 and 1200 pixels wide. The
   ink marks are placed in those 1351 × 760 pixels: the `ink` entry at the
   end of each strings file, and `INK_RISE` in `build.mjs`.
+- **A new cut of the film** (new music, say): replace the two MP4 files in
+  `src/assets/film/` (H.264 and AAC, with the index at the front of the
+  file so it plays while it loads). If the opening changes too, make the
+  posters again from a frame where the disc sits in its ring, and move the
+  play mark to the disc's centre (`.film-play svg` in `src/styles.css`).
 - **A new language**: add `src/strings.<lang>.mjs`, the language in `LANGS`
   in `build.mjs` and in `TEXT` in `src/overview.mjs`, and its screenshots.
