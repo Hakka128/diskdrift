@@ -116,8 +116,11 @@ whether the existing largest-file samples are sufficient. A new snapshot
 still needs its own directory rows. Incremental I/O does not make a
 complete snapshot write constant time.
 
-Gaps, changed identity, unsupported records, large journal ranges, ambiguous
+Gaps, changed identity, unsupported records, large journal ranges, hard
 links, topology changes and unprovable rankings require a fresh index or
-walk. A drive with multiple requested roots uses a shared full index.
-As with existing MFT reads, concurrent changes are not an atomic view of
-the volume. No deleted-file recovery or filesystem modification is involved.
+walk. A root that holds a file with two or more hard links never gets a
+checkpoint, because the file can change under a name outside the root. The
+DOS 8.3 alias Windows gives a long name is not a hard link. A drive with
+multiple requested roots uses a shared full index. As with existing MFT
+reads, concurrent changes are not an atomic view of the volume. No
+deleted-file recovery or filesystem modification is involved.

@@ -26,7 +26,10 @@ pub(crate) const F_DIR: u8 = 2;
 /// A symlink or junction: neither followed nor counted.
 pub(crate) const F_LINK: u8 = 4;
 
+/// A file with two or more hard links. Its DOS 8.3 alias is not one.
 const F_MULTIPLE: u8 = 8;
+/// A name other than a DOS 8.3 alias was seen: the next one is a hard link.
+const F_NAMED: u8 = 16;
 const NONE: u32 = u32::MAX;
 
 /// One file name: `owner` is the record it names, `parent` the directory
@@ -83,6 +86,10 @@ impl Records {
         let i = p.owner;
         if p.flags & F_IN_USE != 0 {
             self.seq[i] = p.seq;
+        }
+        // A file's names can be spread over its own and extension records.
+        if self.flags[i] & p.flags & F_NAMED != 0 {
+            self.flags[i] |= F_MULTIPLE;
         }
         self.flags[i] |= p.flags;
         if let Some(m) = p.modified {
@@ -214,9 +221,6 @@ fn decode(
     };
     if h.base == 0 {
         part.seq = h.seq;
-        if u16_at(rec, 0x12).is_some_and(|n| n > 1) {
-            part.flags |= F_MULTIPLE;
-        }
         part.flags |= F_IN_USE;
         if h.flags & FLAG_DIRECTORY != 0 {
             part.flags |= F_DIR;
@@ -233,8 +237,18 @@ fn decode(
                 let Some(f) = a.resident_value().and_then(file_name) else {
                     continue;
                 };
+                if f.namespace == NAMESPACE_DOS {
+                    continue;
+                }
+                // Count the names here: the record header's link count
+                // includes the DOS alias most long names have.
+                part.flags |= if part.flags & F_NAMED == 0 {
+                    F_NAMED
+                } else {
+                    F_MULTIPLE
+                };
                 let parent = ref_record(f.parent);
-                if f.namespace == NAMESPACE_DOS || parent > u32::MAX as u64 {
+                if parent > u32::MAX as u64 {
                     continue;
                 }
                 let start = arena.len();
@@ -918,6 +932,88 @@ mod tests {
         assert_eq!(list, [(9, 1), (7, 4), (5, 0)]);
     }
 
+    /// A record NTFS would write for a file: its header's link count covers
+    /// every `$FILE_NAME`, the DOS 8.3 alias too.
+    fn file_record(names: &[(u8, &str)], links: u16) -> Vec<u8> {
+        let names: Vec<_> = names
+            .iter()
+            .map(|&(namespace, name)| {
+                let value = file_name_value((5u64 << 48) | 40, namespace, name);
+                resident(ATTR_FILE_NAME, &value)
+            })
+            .collect();
+        let mut r = record(1, FLAG_IN_USE, 0, &names);
+        put16(&mut r, 0x12, links);
+        r
+    }
+
+    /// An extension record of file 50 holding one more `$FILE_NAME`.
+    fn extension_record(parent: u64, namespace: u8, name: &str) -> Vec<u8> {
+        let value = file_name_value(parent, namespace, name);
+        let base = (1u64 << 48) | 50;
+        record(1, FLAG_IN_USE, base, &[resident(ATTR_FILE_NAME, &value)])
+    }
+
+    /// A directory in record 40, then `recs` in the order given.
+    fn parsed(recs: &[(usize, &[u8])]) -> Records {
+        let mut r = Records::new(64);
+        let name = resident(
+            ATTR_FILE_NAME,
+            &file_name_value((5u64 << 48) | 5, 3, "root"),
+        );
+        let mut dir = record(5, FLAG_IN_USE | FLAG_DIRECTORY, 0, &[name]);
+        r.parse_record(&mut dir, 40);
+        for &(no, rec) in recs {
+            r.parse_record(&mut rec.to_vec(), no);
+        }
+        r
+    }
+
+    /// What a checkpoint of directory 40 would store, the same from both
+    /// ways of building; empty when none may be stored.
+    fn checkpoint(r: &Records) -> Vec<u64> {
+        let root = PathBuf::from("C:\\root");
+        let single = build(r, &opts(&root, 40)).unwrap().identities;
+        let batch = build_in(r, &opts(&root, 40), &Layout::batch(r)).unwrap();
+        assert_eq!(single, batch.identities);
+        single
+    }
+
+    const LONG: (u8, &str) = (1, "f3-renamed.bin");
+    const ALIAS: (u8, &str) = (NAMESPACE_DOS, "F3-REN~1.BIN");
+
+    #[test]
+    fn a_short_name_is_not_a_hard_link() {
+        // Windows gives "f3-renamed.bin" the alias "F3-REN~1.BIN" on volumes
+        // that create 8.3 names: a link count of 2 for a file with one link.
+        let r = parsed(&[
+            (50, &file_record(&[LONG, ALIAS], 2)),
+            (51, &file_record(&[ALIAS, LONG], 2)),
+            (52, &file_record(&[(3, "plain.txt")], 1)),
+        ]);
+        assert_eq!(checkpoint(&r), [(5u64 << 48) | 40]);
+
+        // Nor is an alias that sits in an extension record.
+        let r = parsed(&[
+            (50, &file_record(&[LONG], 2)),
+            (51, &extension_record((5u64 << 48) | 40, ALIAS.0, ALIAS.1)),
+        ]);
+        assert_eq!(checkpoint(&r), [(5u64 << 48) | 40]);
+    }
+
+    #[test]
+    fn a_hard_linked_file_rules_out_a_checkpoint() {
+        let both = file_record(&[LONG, ALIAS, (0, "second.bin")], 3);
+        assert!(checkpoint(&parsed(&[(50, &both)])).is_empty());
+
+        // The other link in an extension record, read after or before the
+        // file's own record, and in a directory outside the root.
+        let base = file_record(&[LONG, ALIAS], 3);
+        let link = extension_record((7u64 << 48) | 41, 0, "elsewhere.bin");
+        assert!(checkpoint(&parsed(&[(50, &base), (51, &link)])).is_empty());
+        assert!(checkpoint(&parsed(&[(49, &link), (50, &base)])).is_empty());
+    }
+
     #[test]
     fn parallel_blocks_preserve_extension_order() {
         let mut raw = Vec::new();
@@ -929,9 +1025,20 @@ mod tests {
             (1u64 << 48) | 19,
             &[resident(ATTR_DATA, b"test")],
         );
+        // A second name for record 20, in another worker's block.
+        let link = record(
+            1,
+            FLAG_IN_USE,
+            (1u64 << 48) | 20,
+            &[resident(ATTR_FILE_NAME, &file)],
+        );
         let stride = base.len();
         for i in 0..4096 {
-            raw.extend_from_slice(if i == 3000 { &ext } else { &base });
+            raw.extend_from_slice(match i {
+                3000 => &ext,
+                3001 => &link,
+                _ => &base,
+            });
         }
         let mut serial = Records::new(4096);
         let mut threaded = Records::new(4096);
@@ -940,6 +1047,8 @@ mod tests {
         }
         threaded.parse_chunk(&mut raw, 0, stride).unwrap();
         assert_eq!(serial.flags, threaded.flags);
+        assert_eq!(threaded.flags[19] & F_MULTIPLE, 0);
+        assert_ne!(threaded.flags[20] & F_MULTIPLE, 0);
         assert_eq!(serial.seq, threaded.seq);
         assert_eq!(serial.size, threaded.size);
         assert_eq!(serial.arena, threaded.arena);
@@ -969,7 +1078,7 @@ mod tests {
         r.parse_record(&mut rec, 50);
         assert_eq!(
             (r.flags[50], r.seq[50], r.size[50], r.modified[50]),
-            (F_IN_USE, 3, 4096, 42)
+            (F_IN_USE | F_NAMED, 3, 4096, 42)
         );
         assert_eq!(r.names.len(), 1, "the DOS alias is skipped");
         assert_eq!(r.name(&r.names[0]), "Größe 大.bin");
