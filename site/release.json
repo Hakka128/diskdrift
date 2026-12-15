@@ -1,0 +1,6 @@
+{
+  "version": "0.5.0",
+  "date": "2026-12-13",
+  "installer": { "name": "DiskDrift_0.5.0_x64-setup.exe", "bytes": 4821798 },
+  "cli": { "name": "diskdrift-v0.5.0-x86_64-pc-windows-msvc.zip", "bytes": 1602409 }
+}

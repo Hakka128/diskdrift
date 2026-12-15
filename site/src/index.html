@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="{{htmlLang}}" class="lang-{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{meta_title}}</title>
+<meta name="description" content="{{meta_description}}">
+<link rel="canonical" href="{{canonical}}">
+<link rel="alternate" hreflang="en" href="{{siteUrl}}">
+<link rel="alternate" hreflang="zh-CN" href="{{siteUrl}}zh/">
+<link rel="alternate" hreflang="x-default" href="{{siteUrl}}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="DiskDrift">
+<meta property="og:title" content="{{meta_title}}">
+<meta property="og:description" content="{{meta_description}}">
+<meta property="og:url" content="{{canonical}}">
+<meta property="og:image" content="{{siteUrl}}assets/og.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#D6734F">
+<link rel="icon" href="{{base}}assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="{{base}}styles.css?v={{cssHash}}">
+<link rel="modulepreload" href="{{base}}app.js?v={{jsHash}}">
+<link rel="modulepreload" href="{{base}}overview.mjs?v={{overviewHash}}">
+<script>document.documentElement.classList.add('js');setTimeout(function(){if(!window.ddReady)document.documentElement.classList.remove('js')},4000)</script>
+</head>
+<body>
+<a class="skip" href="#main">{{skip}}</a>
+
+<header class="masthead">
+  <div class="wrap masthead-row">
+    <a class="brand" href="{{homeHref}}" aria-label="DiskDrift">
+      <svg class="mark" viewBox="0 0 48 48" width="32" height="32" aria-hidden="true">
+        <circle class="mark-dot" cx="29" cy="19" r="14"/>
+        <circle class="mark-ring" cx="19" cy="29" r="14"/>
+      </svg>
+      <span class="wordmark">DiskDrift</span>
+    </a>
+    <nav class="sections" aria-label="{{nav_label}}">
+      <a href="#shows">{{nav_shows}}</a>
+      <a href="#how">{{nav_how}}</a>
+      <a href="#cli">{{nav_cli}}</a>
+      <a href="#faq">{{nav_faq}}</a>
+      <a href="{{repoUrl}}">GitHub</a>
+    </nav>
+    <a class="other-lang" href="{{otherHref}}" lang="{{otherHtmlLang}}" hreflang="{{otherHtmlLang}}">{{otherName}}</a>
+    <a class="btn btn-ink" href="#download">{{nav_download}}</a>
+  </div>
+</header>
+
+<main id="main">
+<section class="hero">
+  <div class="wrap">
+    <h1 class="display">{{hero_title}}</h1>
+    <p class="lede">{{hero_lede}}</p>
+    <div class="cta">
+      <a class="btn btn-ink btn-large" href="{{installerUrl}}">{{hero_download}}</a>
+      <a class="text-link" href="{{repoUrl}}">{{hero_source}}</a>
+    </div>
+    <p class="cta-note">{{hero_note}}</p>
+
+    <div class="window">
+      <div class="window-bar" aria-hidden="true">
+        <svg viewBox="0 0 46 36" width="46" height="36"><path d="M18 18.5h10"/></svg>
+        <svg viewBox="0 0 46 36" width="46" height="36"><rect x="18.5" y="13.5" width="9" height="9"/></svg>
+        <svg viewBox="0 0 46 36" width="46" height="36"><path d="M18.5 13.5l9 9m0-9l-9 9"/></svg>
+      </div>
+      <div class="app" data-app data-lang="{{lang}}">{{overview}}</div>
+    </div>
+    <p class="window-caption">{{hero_caption}}</p>
+    <p class="sr-only" aria-live="polite" data-app-status></p>
+  </div>
+</section>
+
+<div id="shows">
+  <section class="evidence wrap">
+    <div class="split">
+      <h2 data-reveal="rise">{{since_title}}</h2>
+      <p data-reveal="rise">{{since_text}}</p>
+    </div>
+    <figure class="shot">
+      <div class="shot-frame" data-reveal="window">
+        <img src="{{base}}assets/shots/{{lang}}/drilldown-1200.webp"
+             srcset="{{base}}assets/shots/{{lang}}/drilldown-1200.webp 1200w, {{base}}assets/shots/{{lang}}/drilldown-2400.webp 2400w"
+             sizes="(min-width: 1312px) 1200px, 90vw" width="2400" height="1350" loading="lazy" decoding="async"
+             alt="{{since_alt}}">
+        <svg class="ink" viewBox="0 0 1351 760" aria-hidden="true"><path pathLength="1" d="{{ink_since}}"/></svg>
+      </div>
+      <figcaption data-reveal="rise">{{since_caption}} <a href="{{base}}assets/shots/{{lang}}/drilldown-2400.webp">{{shot_open}}</a></figcaption>
+    </figure>
+  </section>
+
+  <section class="evidence wrap">
+    <div class="split">
+      <h2 data-reveal="rise">{{space_title}}</h2>
+      <p data-reveal="rise">{{space_text}}</p>
+    </div>
+    <figure class="shot">
+      <div class="shot-frame" data-reveal="window">
+        <img src="{{base}}assets/shots/{{lang}}/space-1200.webp"
+             srcset="{{base}}assets/shots/{{lang}}/space-1200.webp 1200w, {{base}}assets/shots/{{lang}}/space-2400.webp 2400w"
+             sizes="(min-width: 1312px) 1200px, 90vw" width="2400" height="1350" loading="lazy" decoding="async"
+             alt="{{space_alt}}">
+        <svg class="ink" viewBox="0 0 1351 760" aria-hidden="true"><path pathLength="1" d="{{ink_space}}"/></svg>
+      </div>
+      <figcaption data-reveal="rise">{{space_caption}} <a href="{{base}}assets/shots/{{lang}}/space-2400.webp">{{shot_open}}</a></figcaption>
+    </figure>
+  </section>
+
+  <section class="evidence wrap">
+    <div class="split">
+      <h2 data-reveal="rise">{{full_title}}</h2>
+      <p data-reveal="rise">{{full_text}}</p>
+    </div>
+    <figure class="shot">
+      <div class="shot-frame" data-reveal="window">
+        <img src="{{base}}assets/shots/{{lang}}/drives-1200.webp"
+             srcset="{{base}}assets/shots/{{lang}}/drives-1200.webp 1200w, {{base}}assets/shots/{{lang}}/drives-2400.webp 2400w"
+             sizes="(min-width: 1312px) 1200px, 90vw" width="2400" height="1350" loading="lazy" decoding="async"
+             alt="{{full_alt}}">
+        <svg class="ink" viewBox="0 0 1351 760" aria-hidden="true"><path pathLength="1" d="{{ink_full}}"/></svg>
+      </div>
+      <figcaption data-reveal="rise">{{full_caption}} <a href="{{base}}assets/shots/{{lang}}/drives-2400.webp">{{shot_open}}</a></figcaption>
+    </figure>
+  </section>
+</div>
+
+<section class="how" id="how">
+  <div class="wrap">
+    <div class="split">
+      <h2 data-reveal="rise">{{how_title}}</h2>
+      <p data-reveal="rise">{{how_text}}</p>
+    </div>
+    <ol class="steps">
+      <li data-reveal="step"><h3>{{how_1_title}}</h3><p>{{how_1_text}}</p></li>
+      <li data-reveal="step"><h3>{{how_2_title}}</h3><p>{{how_2_text}}</p></li>
+      <li data-reveal="step"><h3>{{how_3_title}}</h3><p>{{how_3_text}}</p></li>
+    </ol>
+  </div>
+</section>
+
+<section class="keep" id="private">
+  <div class="wrap split split-top">
+    <h2 data-reveal="rise">{{keep_title}}</h2>
+    <ul class="promises">
+      <li data-reveal="rise">{{keep_1}}</li>
+      <li data-reveal="rise">{{keep_2}}</li>
+      <li data-reveal="rise">{{keep_3}}</li>
+      <li data-reveal="rise">{{keep_4}}</li>
+      <li data-reveal="rise">{{keep_5}}</li>
+      <li data-reveal="rise">{{keep_6}}</li>
+    </ul>
+  </div>
+</section>
+
+<section class="cli" id="cli">
+  <div class="wrap split split-top">
+    <div class="cli-text">
+      <h2 data-reveal="rise">{{cli_title}}</h2>
+      <p data-reveal="rise">{{cli_text}}</p>
+      <div class="cta" data-reveal="rise">
+        <a class="btn btn-outline" href="{{cliUrl}}">{{cli_download}}</a>
+        <a class="text-link" href="{{repoUrl}}#commands">{{cli_docs}}</a>
+      </div>
+    </div>
+    <pre class="term" data-reveal="rise" data-term tabindex="0" lang="en" aria-label="{{cli_term_label}}"><code><span class="term-ps">PS&gt;</span> <b>diskdrift diff --since 7d</b>
+Disk Growth
+2026-12-07 02:00:00 → 2026-12-14 02:00:00
+root: C:\Users\you
+
+Total
+  before:  159.5 GB
+  after:   188.2 GB
+  delta:   +28.7 GB
+
+Grew
+────────────────────────
+      +18.4 GB  AppData
+       +7.2 GB  Downloads
+       +2.9 GB  .cargo
+       +2.6 GB  Videos
+     +614.4 MB  Pictures
+
+Shrank
+────────────────────────
+       -2.1 GB  source
+     -921.6 MB  Documents
+
+<span class="term-ps">PS&gt;</span> <b>diskdrift history C:\Users\you\AppData\Local\Docker --limit 8</b>
+C:\Users\you\AppData\Local\Docker
+
+Dec 07     21.5 GB
+Dec 08     22.5 GB     +1.0 GB
+Dec 09     23.9 GB     +1.4 GB
+Dec 10     25.6 GB     +1.7 GB
+Dec 11     27.6 GB     +2.0 GB
+Dec 12     29.9 GB     +2.3 GB
+Dec 13     32.6 GB     +2.7 GB
+Dec 14     35.7 GB     +3.1 GB
+
+Total change
++14.2 GB</code></pre>
+  </div>
+</section>
+
+<section class="faq" id="faq">
+  <div class="wrap split split-top">
+    <h2 data-reveal="rise">{{faq_title}}</h2>
+    <div class="answers" data-reveal="rise">
+      <details><summary>{{faq_1_q}}</summary><p>{{faq_1_a}}</p></details>
+      <details><summary>{{faq_2_q}}</summary><p>{{faq_2_a}}</p></details>
+      <details><summary>{{faq_3_q}}</summary><p>{{faq_3_a}}</p></details>
+      <details><summary>{{faq_4_q}}</summary><p>{{faq_4_a}}</p></details>
+      <details><summary>{{faq_5_q}}</summary><p>{{faq_5_a}}</p></details>
+      <details><summary>{{faq_6_q}}</summary><p>{{faq_6_a}}</p></details>
+      <details><summary>{{faq_7_q}}</summary><p>{{faq_7_a}}</p></details>
+      <details><summary>{{faq_8_q}}</summary><p>{{faq_8_a}}</p></details>
+    </div>
+  </div>
+</section>
+
+<section class="get" id="download">
+  <div class="wrap">
+    <h2 class="display display-end" data-reveal="rise">{{get_title}}</h2>
+    <div class="get-grid">
+      <div class="get-item" data-reveal="rise">
+        <h3>{{get_app_title}}</h3>
+        <p>{{get_app_text}}</p>
+        <a class="btn btn-ink btn-large" href="{{installerUrl}}">{{get_app_button}}</a>
+        <p class="file"><span class="mono">{{installerName}}</span> <span>{{installerSize}}</span> <a href="{{installerShaUrl}}">SHA-256</a></p>
+      </div>
+      <div class="get-item" data-reveal="rise">
+        <h3>{{get_cli_title}}</h3>
+        <p>{{get_cli_text}}</p>
+        <a class="btn btn-outline btn-large" href="{{cliUrl}}">{{get_cli_button}}</a>
+        <p class="file"><span class="mono">{{cliName}}</span> <span>{{cliSize}}</span> <a href="{{cliShaUrl}}">SHA-256</a></p>
+      </div>
+    </div>
+    <p class="get-note" data-reveal="rise">{{get_smartscreen}}</p>
+    <p class="get-note" data-reveal="rise">{{get_version}}</p>
+  </div>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="wrap"><div class="foot-row">
+    <p>{{foot_credit}}</p>
+    <nav aria-label="{{foot_label}}">
+      <a href="{{repoUrl}}">GitHub</a>
+      <a href="{{manualUrl}}">{{foot_manual}}</a>
+      <a href="{{repoUrl}}/blob/main/CHANGELOG.md">{{foot_changelog}}</a>
+      <a href="{{repoUrl}}/issues">{{foot_issues}}</a>
+      <a href="{{repoUrl}}/blob/main/LICENSE">{{foot_licence}}</a>
+    </nav>
+  </div></div>
+</footer>
+
+<script type="module" src="{{base}}app.js?v={{jsHash}}" onerror="document.documentElement.classList.remove('js')"></script>
+<script nomodule>document.documentElement.classList.remove('js')</script>
+</body>
+</html>
