@@ -30,6 +30,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   after a case-only root rename. Incremental scans preserve cached summaries
   for unchanged directories. Hiding the window in the tray retains direct
   file summaries and releases temporary query pages.
+- Desktop app: opened from the tray, the window could go on showing the
+  snapshot from before it was closed, although a newer automatic one was
+  there. It now loads the newest every time.
+- Desktop app: in the space view, a folder with a tiny share no longer
+  sticks out past the right or bottom edge of the map.
 - Release workflow: the command-line tool's Windows download is a real zip.
   Up to 0.4.1 it was a tar file named `.zip`, which File Explorer and
   PowerShell cannot open; the 0.5.0 zip was repackaged from the same

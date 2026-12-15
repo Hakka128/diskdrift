@@ -1371,10 +1371,20 @@ function init() {
     if (!event.target.closest('.root-picker, .menu-anchor')) closeMenus();
   });
 
-  // The CLI may have added snapshots while the window was in the background.
-  window.addEventListener('focus', () => {
-    if (!state.scan) refresh();
-  });
+  // The CLI or an automatic snapshot may have added to the data while the
+  // window was in the background or the tray. Out of the tray the program
+  // says so itself: the focus event does not always come. When both do, the
+  // page loads once.
+  let backPending = null;
+  const onBack = () => {
+    if (backPending !== null) return;
+    backPending = window.setTimeout(() => {
+      backPending = null;
+      if (!state.scan) refresh();
+    }, 50);
+  };
+  window.addEventListener('focus', onBack);
+  tauri.event.listen('window-shown', onBack).catch(() => {});
 
   darkQuery.addEventListener('change', applyTheme);
   playSplash();

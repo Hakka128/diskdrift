@@ -31,6 +31,11 @@ const TRAY_ICON: Image<'static> = tauri::include_image!("icons/32x32.png");
 /// page runs the same code as its own button.
 pub const SNAPSHOT_EVENT: &str = "tray-snapshot";
 
+/// Sent to the page when the window is brought back, so that it loads what
+/// changed meanwhile (an automatic snapshot). The page's own `focus` event
+/// does not always come then.
+pub const SHOWN_EVENT: &str = "window-shown";
+
 /// The tray menu's items, kept so their text can be brought up to date: the
 /// "last snapshot" line, and all of them when the language changes.
 #[derive(Default)]
@@ -64,6 +69,7 @@ pub fn show_main_window(app: &AppHandle) {
         let _ = window.unminimize();
         if window.show().is_ok() {
             app.state::<Arc<crate::ipc::Queries>>().set_in_tray(false);
+            let _ = app.emit_to(MAIN_WINDOW, SHOWN_EVENT, ());
         }
         let _ = window.set_focus();
     }
@@ -157,5 +163,22 @@ fn last_snapshot_text() -> String {
             tr!(format!("上次快照：{at}"), format!("Last snapshot: {at}"))
         }
         None => tr!("还没有快照", "No snapshots yet").to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The page listens for these by name; nothing else would tell when the
+    /// two no longer match.
+    #[test]
+    fn the_page_listens_for_what_the_tray_sends() {
+        for (event, page) in [
+            (SNAPSHOT_EVENT, include_str!("../ui/settings.js")),
+            (SHOWN_EVENT, include_str!("../ui/app.js")),
+        ] {
+            assert!(page.contains(&format!("listen('{event}'")), "{event}");
+        }
     }
 }
