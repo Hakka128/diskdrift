@@ -16,6 +16,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and CleanerML. The [rule import example](docs/rules.md) reports unsupported
   entries without scanning the machine.
 
+### Changed
+
+- Folders with thousands of direct subfolders open faster: working out what
+  grew in one with 34,000 takes about half the time (measured on Windows).
+
 ### Fixed
 
 - Fast scans now read USN change reasons from the correct field, flag

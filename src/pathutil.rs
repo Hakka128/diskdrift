@@ -70,9 +70,13 @@ pub fn paths_equal(a: &Path, b: &Path) -> bool {
 
 /// Is `child` a **direct** child of `parent` (exactly one more component)?
 pub fn is_direct_child(child: &Path, parent: &Path) -> bool {
-    let pc = parent.components().collect::<Vec<_>>();
-    let cc = child.components().collect::<Vec<_>>();
-    cc.len() == pc.len() + 1 && cc[..pc.len()].iter().zip(&pc).all(|(a, b)| comp_eq(a, b))
+    let mut cc = child.components();
+    for part in parent.components() {
+        if !cc.next().is_some_and(|c| comp_eq(&c, &part)) {
+            return false;
+        }
+    }
+    cc.next().is_some() && cc.next().is_none()
 }
 
 /// Human display of `path` relative to `root` (joined with `/`), `None` when
@@ -168,6 +172,10 @@ pub fn normalize_target(raw: &Path) -> PathBuf {
 /// `pub(crate)` — used by the storage direct-children filter too.
 #[cfg(windows)]
 pub(crate) fn comp_eq(a: &Component<'_>, b: &Component<'_>) -> bool {
+    // Nearly every comparison is of the same spelling: no need to fold it.
+    if a.as_os_str() == b.as_os_str() {
+        return true;
+    }
     // NTFS is case-insensitive; lossy is an acceptable guard (UTF-16 names are
     // practically always valid UTF-8).
     a.as_os_str().to_string_lossy().to_lowercase() == b.as_os_str().to_string_lossy().to_lowercase()
@@ -228,6 +236,66 @@ mod tests {
         assert!(!is_direct_child(&p("/foo/bar/baz"), &p("/foo"))); // two levels
         assert!(!is_direct_child(&p("/foo"), &p("/foo"))); // same
         assert!(!is_direct_child(&p("/foo/bar"), &p("/foo/bar")));
+    }
+
+    /// The comparison walks both paths once. It must agree with the plain
+    /// definition (same leading components, exactly one more) on every pair.
+    #[test]
+    fn direct_child_agrees_with_its_definition() {
+        let by_definition = |child: &Path, parent: &Path| {
+            let cc = child.components().collect::<Vec<_>>();
+            let pc = parent.components().collect::<Vec<_>>();
+            cc.len() == pc.len() + 1 && pc.iter().zip(&cc).all(|(a, b)| comp_eq(a, b))
+        };
+        let paths = [
+            "",
+            "/",
+            "/Games",
+            "/Games/Steam",
+            "/Games/Steam/",
+            "/Games/Steam/Cache",
+            "/Games/STEAM/Cache",
+            "/Games/Steam/Cache/Old",
+            "/Games/SteamApps",
+            "/Games/SteamApps/Cache",
+            "/Games/Été",
+            "/Games/été/Cache",
+            "Games",
+            "Games/Steam",
+            r"C:\",
+            r"c:\Games",
+            r"C:\Games\Steam",
+            r"D:\Games\Steam",
+            r"C:\games\steam\Cache",
+            r"\\server\share",
+            r"\\server\share\Games",
+            r"\\SERVER\share\Games\Steam",
+        ];
+        for child in paths {
+            for parent in paths {
+                let (c, d) = (Path::new(child), Path::new(parent));
+                assert_eq!(
+                    is_direct_child(c, d),
+                    by_definition(c, d),
+                    "{child} under {parent}"
+                );
+            }
+        }
+        assert!(is_direct_child(
+            &p("/Games/Steam/Cache"),
+            &p("/Games/Steam")
+        ));
+        assert!(!is_direct_child(
+            &p("/Games/SteamApps/Cache"),
+            &p("/Games/Steam")
+        ));
+        // Another spelling is the same folder on Windows only.
+        for (child, parent) in [
+            ("/Games/STEAM/Cache", "/Games/Steam"),
+            ("/Games/été/Cache", "/Games/Été"),
+        ] {
+            assert_eq!(is_direct_child(&p(child), &p(parent)), cfg!(windows));
+        }
     }
 
     #[test]
