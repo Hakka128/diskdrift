@@ -2,7 +2,7 @@
 use super::*;
 use diskdrift::index::recognition::{classify, Candidate};
 use diskdrift::index::{DirectFiles, FileItem, Page, CACHE_LIMIT};
-use diskdrift::pathutil::is_under;
+use diskdrift::pathutil::{is_under, paths_equal};
 use diskdrift::storage::Storage;
 use serde::Deserialize;
 use std::sync::Mutex;
@@ -179,6 +179,54 @@ mod tests {
             .unwrap();
         cache.observe(d.path()).unwrap();
         assert!(cache.history.is_none());
+    }
+    /// A root renamed only in letter case keeps its first spelling in the
+    /// database, so the pages must still read it under that spelling.
+    #[cfg(windows)]
+    #[test]
+    fn a_directory_renamed_only_in_case_stays_readable() {
+        let d = tempfile::tempdir().unwrap();
+        let data = d.path().join("data");
+        let root = d.path().join("Photos");
+        std::fs::create_dir_all(root.join("Trip")).unwrap();
+        std::fs::write(root.join("Trip").join("a.jpg"), b"abc").unwrap();
+        let mut service = SnapshotService::new(data.clone()).unwrap();
+        let mut snapshot = |root: &Path| {
+            service
+                .run_snapshot_cancellable(root, &mut |_| {}, &AtomicBool::new(false))
+                .unwrap()
+                .root_path
+        };
+        let stored = snapshot(&root);
+        let check = |dir: &Path| {
+            let store = Storage::open(&data).unwrap();
+            checked_directory(&store, &stored.to_string_lossy(), &dir.to_string_lossy())
+        };
+        assert!(check(&stored.join("Trip")).is_ok());
+
+        let renamed = d.path().join("photos");
+        std::fs::rename(&root, &renamed).unwrap();
+        std::fs::rename(renamed.join("Trip"), renamed.join("trip")).unwrap();
+        assert!(check(&stored).is_ok());
+        let path = check(&stored.join("Trip")).unwrap();
+        assert_eq!(live_files(&path).unwrap()[0].name, "a.jpg");
+
+        // The next snapshot keeps the root's spelling and takes the new one
+        // of the folder inside.
+        assert_eq!(snapshot(&renamed), stored);
+        assert!(check(&stored).is_ok());
+        assert!(check(&stored.join("trip")).is_ok());
+
+        // Not a case change: a link to somewhere else in the folder's place.
+        std::fs::rename(renamed.join("trip"), d.path().join("elsewhere")).unwrap();
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(renamed.join("trip"))
+            .arg(d.path().join("elsewhere"))
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        assert!(check(&stored.join("trip")).is_err());
     }
     #[test]
     fn only_committed_direct_files_may_replace_loose_bytes() {
@@ -648,7 +696,9 @@ fn checked_directory(store: &Storage, root: &str, dir: &str) -> Result<PathBuf, 
         return Err(denied.into());
     }
     let normalized = SnapshotService::resolve_root(path).map_err(|_| denied)?;
-    if normalized != path || is_under(path, &data_dir().map_err(describe)?) {
+    // A folder renamed only in letter case is stored under its old spelling,
+    // which still leads to it. Any other difference is another folder.
+    if !paths_equal(&normalized, path) || is_under(path, &data_dir().map_err(describe)?) {
         return Err(denied.into());
     }
     for parent in path.ancestors().take_while(|p| p.starts_with(root)) {
