@@ -39,6 +39,16 @@ network request, the optional update check, is made by the Rust side.
   whole drive, system and program folders, users' own folders, DiskDrift's
   data, system files and links are refused, and so is a file that changed
   since the confirmation opened.
+- **Replay** (`src/rewind.rs`, `ui/rewind.js`): a folder's direct
+  subfolders across the root's snapshots, as tiles coloured by their change
+  since the previous snapshot or a reference one the user picks, with a size
+  line to scrub or play. Ghost mode lays the tiles out by each folder's
+  largest size, so a deleted folder keeps its place. The `rewind` command
+  reads one level of one scan method's snapshots from the database (pages of
+  120 snapshots that overlap by one, the 256 subfolders that were ever
+  largest, the rest grouped), never the live file system; a missing record
+  (null) stays apart from an empty folder (0). The space page opens a folder
+  in it with "回放这个目录".
 - **Drill-down**: click a directory to see which of its subdirectories
   changed, level by level, with its size at each snapshot; open it in the
   file manager.
@@ -185,9 +195,9 @@ release installed copies could not update to.
 
 ## Layout
 
-- `src/overview.rs`, `src/drill.rs`, `src/snapshots.rs` — build each page's
-  document from the library's API; `src/choice.rs` resolves which two
-  snapshots a page compares.
+- `src/overview.rs`, `src/drill.rs`, `src/snapshots.rs`, `src/rewind.rs` —
+  build each page's document from the library's API; `src/choice.rs`
+  resolves which two snapshots a page compares.
 - `src/settings.rs` — the app's own settings, a `key=value` file
   (`desktop.conf`) in the data directory. `src/scheduler.rs` — the scheduled
   task, through `schtasks.exe`. `src/auto.rs` — the headless scheduled run and

@@ -195,8 +195,9 @@ $ diskdrift snapshot ~ --json               # record + get created_at
 ## Desktop app
 
 `desktop/` holds a Windows desktop app built on the same library and the same
-database: an overview of what grew and shrank, a directory drill-down, the
-snapshot list with clean-up and compaction, and settings. It can take
+database: an overview of what grew and shrank, a replay of a folder's
+history, a directory drill-down, the snapshot list with clean-up and
+compaction, and settings. It can take
 snapshots automatically through Windows Task Scheduler and can sit in the
 tray; both are off until you switch them on. Its interface is in Simplified
 Chinese or English, light or dark.
@@ -233,7 +234,14 @@ Using it (the labels in quotes are the app's own):
   files. Click a tile to go into it, "返回上一级" / "Up one level" to come
   back. Right-click a tile or a file to show it in File Explorer, copy its
   path, or move it to the Recycle Bin (after a confirmation; never a
-  permanent delete).
+  permanent delete). "回放这个目录" / "Replay this folder" opens the folder
+  in 回放.
+- **回放 (Replay)**: play a folder's history snapshot by snapshot. Its
+  subfolders are tiles, coloured by how each changed since the previous
+  snapshot (or a reference snapshot you pick); drag along the size line or
+  press "播放" / "Play". With "幽灵模式" / "Ghost mode" on, each tile keeps
+  its largest size and fills only what it holds now, so a deleted folder
+  stays in place. Click a tile to go into it.
 - **目录下钻 (Drill-down)**: which subdirectory changed, level by level, with
   the directory's size at each snapshot.
 - **快照 (Snapshots)**: every snapshot; tick two to compare them; clean up old
