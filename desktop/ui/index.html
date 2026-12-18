@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DiskDrift</title>
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="rewind.css">
 </head>
 <body>
 
@@ -162,6 +163,8 @@
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 20V10M12 20V4M20 20v-7"/></svg>概览</button>
     <button type="button" class="nav-item" data-view="space">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M11 4v16M11 12h10M16 12v8"/></svg>空间占用</button>
+    <button type="button" class="nav-item" data-view="rewind">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l4 2"/></svg>回放</button>
     <button type="button" class="nav-item" data-view="inspect">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg>目录下钻</button>
     <button type="button" class="nav-item" data-view="snapshots">
@@ -388,7 +391,10 @@
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></svg>返回上一级</button>
         <nav id="sp-trail" class="trail mono" aria-label="当前位置"></nav>
       </div>
-      <button type="button" id="sp-inspect" class="link">在目录下钻中查看</button>
+      <div class="toolbar-right">
+        <button type="button" id="sp-rewind" class="link">回放这个目录</button>
+        <button type="button" id="sp-inspect" class="link">在目录下钻中查看</button>
+      </div>
     </div>
 
     <section class="space-head">
@@ -418,6 +424,94 @@
       </div>
     </section>
 
+  </div>
+</section>
+
+<!-- 回放 -->
+<section id="view-rewind" class="view" aria-label="回放" hidden>
+  <div class="toolbar">
+    <div class="menu-anchor">
+      <button type="button" id="rw-root-button" class="root-button" aria-haspopup="menu" aria-expanded="false" aria-controls="rw-root-menu">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg>
+        <span id="rw-root" class="mono root-path"></span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <div id="rw-root-menu" class="menu" role="menu" aria-label="追踪的目录" hidden></div>
+    </div>
+    <select id="rw-method" aria-label="扫描方式"></select>
+    <select id="rw-pages" aria-label="快照分段" hidden></select>
+    <div class="toolbar-right">
+      <label class="switch-row">
+        <svg viewBox="0 0 24 24" width="19" height="19" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" fill="none" aria-hidden="true"><path d="M4 21V10a8 8 0 0 1 16 0v11l-4-3-4 3-4-3-4 3ZM9 10v2m6-2v2"/></svg>
+        <span class="strong">幽灵模式</span><input id="rw-ghost" class="switch" type="checkbox" role="switch" checked>
+      </label>
+    </div>
+  </div>
+  <div id="rw-notice" class="notice" hidden><p class="lead" id="rw-notice-text"></p><button type="button" id="rw-retry" class="btn btn-outline">重试</button></div>
+  <div id="rw-content" hidden>
+    <div class="rw-row rw-breadcrumb">
+      <nav id="rw-trail" class="trail mono" aria-label="当前位置"></nav>
+      <span id="rw-free" class="quiet num"></span>
+    </div>
+    <div class="rw-row rw-heading">
+      <label class="rw-picker rw-date">
+        <span id="rw-stamp" class="serif"></span><span id="rw-id"></span>
+        <select id="rw-current" aria-label="当前快照"></select>
+      </label>
+      <div class="rw-metric num"><span class="rw-total"><span id="rw-total" class="serif"></span></span><span id="rw-delta"></span></div>
+    </div>
+    <div class="rw-row rw-key">
+      <div class="rw-legend"><span>变大</span><span>变小</span></div>
+      <label class="rw-picker rw-baseline">
+        <span>参考快照</span><strong id="rw-compare-name"></strong><select id="rw-compare" aria-label="选择参考快照"></select>
+      </label>
+    </div>
+    <div id="rw-map" role="group" aria-label="目录大小回放"></div>
+    <div class="rw-row rw-notes">
+      <span id="rw-note"></span>
+      <button type="button" class="link" id="rw-show-missing" hidden></button>
+    </div>
+    <section class="rw-player" aria-label="快照回放">
+      <div id="rw-track">
+        <svg id="rw-chart" aria-hidden="true">
+          <defs>
+            <linearGradient id="rw-wash" x1="0" x2="0" y1="0" y2="1"><stop stop-color="var(--grow-bar)" stop-opacity=".32"/><stop offset="1" stop-color="var(--grow-bar)" stop-opacity=".025"/></linearGradient>
+            <clipPath id="rw-progress"><rect height="100%"/></clipPath>
+          </defs>
+          <path id="rw-axis" stroke="var(--control-line)" />
+          <path id="rw-line" stroke="var(--bar-quiet)" stroke-width="2" fill="none"/>
+          <g clip-path="url(#rw-progress)"><path id="rw-area" fill="url(#rw-wash)"/><path id="rw-ink" fill="none" stroke="var(--grow-bar)" stroke-width="2.5" stroke-linejoin="round"/></g>
+          <path id="rw-anchor-line" stroke="var(--shrink)" stroke-width="1.6" stroke-dasharray="4 3"/>
+          <path id="rw-anchor-dot" d="M0 -5.5 5.5 0 0 5.5 -5.5 0Z" fill="var(--card)" stroke="var(--shrink)" stroke-width="2"/>
+          <path id="rw-needle" stroke="var(--ink)" stroke-width="1.4"/>
+          <circle id="rw-dot" r="5.5" fill="var(--ink)" stroke="var(--card)" stroke-width="2"/>
+        </svg>
+        <div id="rw-ticks" aria-hidden="true"></div>
+        <input type="range" id="rw-range" min="0" max="0" step="1" value="0" aria-label="拖动选择快照">
+        <button type="button" id="rw-anchor" aria-label="拖动调整参考快照">
+          <svg viewBox="0 0 21 16" width="21" height="16" aria-hidden="true"><path d="M3 1h15q2 0 2 2v5q0 2-2 3l-7.5 4L3 11Q1 10 1 8V3q0-2 2-2Z" fill="var(--card)" stroke="currentColor" stroke-width="1.5"/><path stroke="currentColor" stroke-linecap="round" stroke-width="1.5" d="M8.5 4v4m4-4v4"/></svg>
+        </button>
+        <span id="rw-tip" hidden></span>
+      </div>
+      <div class="rw-row rw-controls">
+        <div class="rw-buttons">
+          <button id="rw-prev" type="button" aria-label="上一张快照"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2" aria-hidden="true"><path d="M5 5v14M19 5 9 12l10 7Z"/></svg></button>
+          <button type="button" id="rw-play" class="btn btn-primary"></button>
+          <button id="rw-next" type="button" aria-label="下一张快照"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2" aria-hidden="true"><path d="M19 5v14M5 5l10 7-10 7Z"/></svg></button>
+          <select id="rw-speed" aria-label="回放速度"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+        </div>
+        <div class="rw-buttons">
+          <button id="rw-pin" class="btn btn-small" type="button">固定当前快照</button>
+          <button id="rw-peak" class="btn btn-outline btn-small" type="button"></button>
+        </div>
+      </div>
+    </section>
+    <details id="rw-details">
+      <summary>目录变化明细</summary>
+      <label class="switch-row"><input id="rw-missing" type="checkbox">只看参考快照有、当前快照未记录的目录</label>
+      <table><thead><tr><th>目录</th><th id="rw-old"></th><th id="rw-now"></th><th>变化</th></tr></thead><tbody id="rw-rows"></tbody></table>
+      <p id="rw-no-match" class="quiet" hidden>没有符合条件的目录。</p>
+    </details>
   </div>
 </section>
 
@@ -781,6 +875,7 @@
 <script src="app.js"></script>
 <script src="drives.js"></script>
 <script src="space.js"></script>
+<script src="rewind.js"></script>
 <script src="inspect.js"></script>
 <script src="snapshots.js"></script>
 <script src="settings.js"></script>
