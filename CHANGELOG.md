@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Desktop app: a 回放 (Replay) page plays a folder's history snapshot by
+  snapshot. Its subfolders are tiles coloured by how they changed since the
+  previous snapshot, or since a reference snapshot you pick; scrub the size
+  line or press 播放 (Play). Ghost mode keeps each tile at the folder's
+  largest size, so deleted folders stay visible in place. 空间占用 has a
+  回放这个目录 (Replay this folder) button. It reads only the database.
+
 ## [0.6.0] — 2026-12-15
 
 Faster pages and, for many folders, snapshots in milliseconds. **The first
