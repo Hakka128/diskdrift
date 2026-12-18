@@ -88,7 +88,7 @@ pub struct FileDoc {
 }
 
 /// From `root` down to `dir` (which must be `root` or below it).
-fn trail(root: &str, dir: &str) -> Vec<TrailStep> {
+pub(crate) fn trail(root: &str, dir: &str) -> Vec<TrailStep> {
     let mut steps = Vec::new();
     let mut at = Some(Path::new(dir));
     while let Some(path) = at {

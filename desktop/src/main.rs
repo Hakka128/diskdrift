@@ -18,6 +18,7 @@ mod lock;
 mod messages;
 mod overview;
 mod recycle;
+mod rewind;
 mod scheduler;
 mod settings;
 mod snap_layout;
@@ -240,6 +241,26 @@ fn overview(
         overview::build(&data_dir, root.as_deref(), choice)
     };
     build().map_err(|e| messages::describe(&e))
+}
+
+#[tauri::command(async)]
+fn rewind(
+    root: Option<String>,
+    dir: Option<String>,
+    method: Option<String>,
+    page: usize,
+) -> Result<Option<rewind::Page>, String> {
+    data_dir()
+        .and_then(|data| {
+            rewind::build(
+                &data,
+                root.as_deref(),
+                dir.as_deref(),
+                method.as_deref(),
+                page,
+            )
+        })
+        .map_err(|e| messages::describe(&e))
 }
 
 /// Everything the drill-down page shows for `path` (the root when `None`).
@@ -1133,6 +1154,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             drives,
             ipc::space,
+            rewind,
             ipc::space_summary,
             ipc::directory_children_page,
             ipc::directory_files_page,

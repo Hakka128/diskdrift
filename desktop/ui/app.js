@@ -331,6 +331,7 @@ async function refresh() {
 function refreshPage(options) {
   if (state.view === 'drives') loadDrives(options);
   if (state.view === 'space') loadSpace(options);
+  if (state.view === 'rewind') rewind.load();
   if (state.view === 'inspect') loadInspect(options);
   if (state.view === 'snapshots') loadSnapshots(options);
   if (state.view === 'settings') {
@@ -1193,6 +1194,7 @@ function onRootMenuKey(event) {
 // ── wiring ───────────────────────────────────────────────────────────
 
 function showView(view) {
+  if (state.view === 'rewind') rewind.leave();
   state.view = view;
   closeMenus();
   for (const item of document.querySelectorAll('.nav-item')) {
@@ -1310,6 +1312,7 @@ function init() {
   initWindowControls();
   initDrives();
   initSpace();
+  rewind.init();
   initInspect();
   initSnapshots();
   initSettings();
