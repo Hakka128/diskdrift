@@ -408,9 +408,11 @@ runs as a portability/compatibility check.
 - **v0.5.0**: updates from inside the desktop app (opt-in:
   it checks GitHub at most once a day only if you allow it; signed
   updates, installed after a confirmation).
-- **v0.6.0 (this release)**: faster pages; fast scans that take up from the
+- **v0.6.0**: faster pages; fast scans that take up from the
   last one through the NTFS change journal; fixes for the window opened from
   the tray and for the space page. Upgrades the database, one way.
+- **v0.6.1 (this release)**: the desktop app's replay page (a folder's
+  subfolders across its snapshots, deleted ones kept in place).
 - Next: notifications when something grows fast or a drive is nearly full;
   automatic, opt-in snapshot retention; opt-in file-level attribution for small directories; more `--since`
   units; scheduled retention (explicit, user-approved); Windows
