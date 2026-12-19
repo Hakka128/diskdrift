@@ -102,10 +102,9 @@ mod tests {
 
     #[test]
     fn huge_duration_saturates_ms() {
-        // "999999999999999999999d" already rejected at parse; a legal-but-huge
-        // value must not overflow when converting to ms.
-        let ok = DurationSecs(i64::MAX / 1000);
-        let _ = ok.as_ms();
+        let last_exact = i64::MAX / 1_000;
+        assert_eq!(DurationSecs(last_exact).as_ms(), last_exact * 1_000);
+        assert_eq!(DurationSecs(last_exact + 1).as_ms(), i64::MAX);
     }
 
     #[test]
