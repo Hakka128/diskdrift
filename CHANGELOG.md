@@ -6,6 +6,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Desktop app, clean-up: a junk folder reached through a link or junction
+  anywhere on the way (for example Chrome's `User Data` or the `pip`
+  folder moved to another drive) is no longer cleaned. 0.7.0 checked only
+  the last folder and could delete files behind such a junction for good.
+- Clean-up: each file is opened, its real location checked and only then
+  deleted through the same handle, so a junction put in place during a clean
+  is not followed either.
+- Clean-up: DiskDrift's data folder is recognized also when the path that
+  names it is a junction or other alias, so the snapshot database is never
+  cleaned.
+- Clean-up: Stop is honoured before the Recycle Bin is emptied, also when
+  it was pressed while the junk was still being looked for, or when only
+  the Recycle Bin was chosen.
+
 ## [0.7.0] — 2026-12-19
 
 The desktop app finds junk and cleans it after you confirm. No database
