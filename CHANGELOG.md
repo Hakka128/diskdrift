@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-19
+
+The desktop app finds junk and cleans it after you confirm. No database
+change: 0.6.x and 0.7.0 share the database.
+
 ### Added
 
 - Desktop app: clean-up. After a snapshot the overview shows how much junk
@@ -451,7 +456,8 @@ Initial public release.
 - Local-first: no network, no telemetry, no cloud, no accounts.
 - Excludes its own data directory from scans; never deletes user files.
 
-[Unreleased]: https://github.com/Hakka128/diskdrift/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/Hakka128/diskdrift/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/Hakka128/diskdrift/releases/tag/v0.7.0
 [0.6.1]: https://github.com/Hakka128/diskdrift/releases/tag/v0.6.1
 [0.6.0]: https://github.com/Hakka128/diskdrift/releases/tag/v0.6.0
 [0.5.0]: https://github.com/Hakka128/diskdrift/releases/tag/v0.5.0

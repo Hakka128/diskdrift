@@ -70,7 +70,7 @@ export default {
   keep_2: 'It reads names and sizes, never what is inside a file.',
   keep_3: 'The history is one SQLite file on your own disk.',
   keep_4:
-    'Nothing is deleted on its own. Moving something to the Recycle Bin takes your click and a confirmation, and it can be restored from there.',
+    'Nothing is deleted on its own. Clean-up deletes junk for good only after you confirm it; anything else goes to the Recycle Bin, where it can be restored.',
   keep_5: 'It goes online for one thing, checking for a new version, and only if you allow it.',
   keep_6: 'The code is open under the MIT licence. <a href="{{repoUrl}}">Read it on GitHub</a>.',
 
@@ -95,7 +95,7 @@ export default {
     'That depends on the number of folders, not files. On a real home folder with about 320,000 folders and 286 GB, the first snapshot took about 79 MB and each later one about 5.5 MB. Old snapshots can be cleaned up by a rule you set, and DiskDrift lists what would go before anything is removed.',
   faq_5_q: 'Will it clean my disk for me?',
   faq_5_a:
-    'No. DiskDrift shows what grew and leaves the decision to you. From the Space page you can move a file or folder to the Recycle Bin after a confirmation. It refuses system and program folders, whole drives, and your user folder itself.',
+    'It finds the junk and deletes it when you say so. After each snapshot it checks the temporary files and caches in your own profile, such as browser and npm caches, and shows how much could go and what grew this week. You choose the kinds and confirm, and they are deleted for good; files changed in the last day, files in use and an open browser\'s cache are left alone. Anything else stays your call: from the Space page you can move a file or folder to the Recycle Bin after a confirmation.',
   faq_6_q: 'Which versions of Windows?',
   faq_6_a:
     'It is built for 64-bit Windows. Windows 11 has everything it needs. Where Microsoft’s WebView2 runtime is missing, the installer fetches it.',
