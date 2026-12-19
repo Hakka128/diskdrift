@@ -229,6 +229,11 @@ Using it (the labels in quotes are the app's own):
 - **概览 (Overview)**: what grew and shrank over the last 24 hours, 7 days or
   30 days, or between two snapshots you pick. "立即快照" takes a snapshot now.
   Click a directory to drill into it.
+- **清理 (Clean-up)**: after a snapshot the overview shows how much junk
+  could go ("可以清理 3.7 GB" / "Can free 3.7 GB") and which kinds grew
+  most this week. "清理…" / "Clean…" lists each kind with its size and its
+  change over 7 days; untick any, confirm, and they are deleted for good.
+  Settings › 清理 chooses which kinds count, or turns the check off.
 - **空间占用 (Space usage)**: a treemap of what takes the room now, each
   tile tinted by how it changed over the last 7 or 30 days, and the largest
   files. Click a tile to go into it, "返回上一级" / "Up one level" to come
@@ -313,15 +318,24 @@ Use matching versions of the CLI and desktop app. See the
   app stopped waiting for. Uninstalling removes the helper and its folder.
 - `prune` only deletes **DiskDrift's own historical snapshots**; it never
   deletes or modifies your files.
-- Nothing of yours is ever deleted on its own, and nothing permanently: the
+- Nothing of yours is ever deleted on its own. On the space page the
   desktop app moves a file or directory to the **Recycle Bin**, where it can
-  be restored, only when you choose 移到回收站 on the space page and confirm.
+  be restored, only when you choose 移到回收站 and confirm.
   It refuses tracked directories themselves and folders holding one, whole
   drives, system and program folders, users' own folders, DiskDrift's data,
   links and paths through a link, anything that is no longer what you
   confirmed, and anything the drive's Recycle Bin would not take (no Recycle
   Bin there, set to delete at once, or too big), so nothing is deleted for
-  good; it says "moved" only when the Recycle Bin got the item.
+  good there; it says "moved" only when the Recycle Bin got the item.
+- **Clean-up** (desktop app) is the one place that deletes **for good**, and
+  only junk you confirm: files in fixed places of your own profile
+  (`AppData\Local\Temp`, the Chrome, Edge and Firefox caches, the npm and
+  pip caches, crash dumps, Windows error reports, the graphics shader cache,
+  and the Recycle Bin if you switch it on). It leaves alone files changed in
+  the last 24 hours, links and what lies behind them, DiskDrift's data, and a
+  browser's cache while that browser runs; a file in use is skipped. It needs
+  no administrator rights. The weekly change it shows comes from your
+  snapshots.
 - No background service, no file watcher, no auto-deletion, no auto-upload.
 - The desktop app keeps to the same rules. Its two optional extras are off by
   default: a Windows scheduled task that takes snapshots and exits, and a tray

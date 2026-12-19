@@ -1147,3 +1147,34 @@ button.tile:focus-visible { outline: 2px solid var(--ink); outline-offset: -4px;
   cursor: pointer;
 }
 .icon-button:hover { background: var(--ground); }
+
+/* Junk cleaning: the overview's card, the confirmation, the settings. */
+.junk-card { display: flex; align-items: center; gap: 16px; padding: 14px 16px 14px 18px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+.junk-card[hidden] { display: none; }
+.junk-card[data-state="checking"] .junk-icon { color: var(--ink-3); }
+.junk-card-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.junk-card-title { font-size: 16px; }
+.junk-card-line { font-size: 13.5px; color: var(--ink-2); }
+.junk-grew { color: var(--grow-text); font-weight: 600; }
+.junk-modal { width: min(640px, calc(100vw - 48px)); }
+.junk-step { display: flex; flex-direction: column; gap: 16px; }
+.junk-step[hidden] { display: none; }
+.junk-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.junk-table th { padding: 6px 4px; border-bottom: 1px solid var(--line); font-size: 12px; font-weight: 600; color: var(--ink-3); text-align: left; }
+.junk-table td { padding: 6px 4px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }
+.junk-table .num { text-align: right; white-space: nowrap; }
+.junk-table tr.is-off .strong, .junk-table tr.is-off .junk-size { color: var(--ink-3); }
+.junk-name { min-height: 40px; display: flex; align-items: center; gap: 12px; cursor: pointer; }
+.junk-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.junk-place { font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
+.junk-box { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--ink); }
+.junk-week { color: var(--ink-3); }
+.junk-week.grow { color: var(--grow-text); }
+.junk-track { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.junk-fill { display: block; width: 0; height: 100%; background: var(--ink); transition: width 0.2s linear; }
+.junk-progress-row { display: flex; justify-content: space-between; gap: 12px; font-size: 13.5px; color: var(--ink-2); }
+#junk-done-lines { display: flex; flex-direction: column; gap: 6px; }
+.junk-kinds { display: flex; flex-direction: column; gap: 2px; padding-top: 10px; border-top: 1px solid var(--line-soft); }
+.cap-label { font-size: 12px; font-weight: 600; color: var(--ink-3); }
+.junk-kind { min-height: 38px; }
+.junk-kind-name { flex: 1; }

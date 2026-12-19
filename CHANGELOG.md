@@ -6,6 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Desktop app: clean-up. After a snapshot the overview shows how much junk
+  could go, such as temporary files and browser caches, and which kinds grew
+  most this week.
+- Clean… lists each kind with its size and its change over 7 days. Untick
+  any you want to keep, and confirm to delete the rest for good.
+- Files changed in the last 24 hours, files in use, links, DiskDrift's own
+  data and the cache of a browser that is open are left alone.
+- Settings › 清理 (Clean-up) chooses which kinds count, or turns the check off.
+  The Recycle Bin counts only if you switch it on.
+
 ## [0.6.1] — 2026-12-18
 
 A replay page in the desktop app. No database change: 0.6.0 and 0.6.1 share

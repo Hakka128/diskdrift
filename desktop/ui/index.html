@@ -308,6 +308,15 @@
       </div>
     </section>
 
+    <section id="junk-card" class="junk-card" aria-live="polite" hidden>
+      <span class="modal-icon junk-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 4l-7.5 7.5"/><path d="M11 10l3 3-3 6.5H5.5L4.5 18.5V15z"/><path d="M7.6 19.4l1.6-2.6M4.9 16.6l2.5-1.6"/></svg></span>
+      <div class="junk-card-text">
+        <span id="junk-title" class="strong junk-card-title"></span>
+        <span id="junk-line" class="junk-card-line"></span>
+      </div>
+      <button type="button" id="junk-go" class="btn btn-primary">清理…</button>
+    </section>
+
     <div id="tables" class="tables">
       <section class="card">
         <div class="card-head">
@@ -746,6 +755,17 @@
           <p id="st-auto-status" class="note"></p>
           <p id="st-auto-dev" class="note" hidden></p>
         </section>
+
+        <section id="st-clean" class="panel" hidden>
+          <h2 class="serif card-title">清理</h2>
+          <label class="switch-row"><input type="checkbox" id="st-clean-check" class="switch"><span class="strong">拍完快照后检查可以清理的文件</span></label>
+          <div class="junk-kinds">
+            <span class="cap-label">算作可以清理的</span>
+            <div id="st-clean-kinds"></div>
+          </div>
+          <p id="st-clean-last" class="note" hidden></p>
+          <p id="st-clean-problem" class="panel-error" role="alert" hidden></p>
+        </section>
       </div>
 
       <div class="settings-col">
@@ -850,6 +870,45 @@
     <button type="button" id="remove-confirm" class="btn btn-danger">移除</button>
   </div>
 </dialog>
+<dialog id="junk-dialog" class="modal junk-modal" aria-labelledby="junk-dialog-title">
+  <div id="junk-choose" class="junk-step">
+    <div class="modal-head">
+      <span class="modal-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 4l-7.5 7.5"/><path d="M11 10l3 3-3 6.5H5.5L4.5 18.5V15z"/><path d="M7.6 19.4l1.6-2.6M4.9 16.6l2.5-1.6"/></svg></span>
+      <h2 id="junk-dialog-title" class="serif modal-title"></h2>
+    </div>
+    <table class="junk-table">
+      <thead><tr><th>类别</th><th class="num">大小</th><th class="num">7 天变化</th></tr></thead>
+      <tbody id="junk-rows"></tbody>
+    </table>
+    <p class="modal-warning" role="note"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l9 16H3zM12 10v4M12 17v.5"/></svg><span>永久删除，不进回收站，删了不能恢复。</span></p>
+    <p id="junk-error" class="panel-error" role="alert" hidden></p>
+    <div class="modal-actions">
+      <button type="button" id="junk-cancel" class="btn btn-outline">取消</button>
+      <button type="button" id="junk-confirm" class="btn btn-danger"></button>
+    </div>
+  </div>
+  <div id="junk-working" class="junk-step" hidden>
+    <div class="modal-head">
+      <span class="modal-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 4l-7.5 7.5"/><path d="M11 10l3 3-3 6.5H5.5L4.5 18.5V15z"/><path d="M7.6 19.4l1.6-2.6M4.9 16.6l2.5-1.6"/></svg></span>
+      <h2 class="serif modal-title">正在清理…</h2>
+    </div>
+    <div class="junk-track" aria-hidden="true"><span id="junk-fill" class="junk-fill"></span></div>
+    <div class="junk-progress-row" role="status"><span id="junk-current"></span><span id="junk-amount" class="num"></span></div>
+    <div class="modal-actions">
+      <button type="button" id="junk-stop" class="btn btn-outline">停止</button>
+    </div>
+  </div>
+  <div id="junk-done" class="junk-step" hidden>
+    <div class="modal-head">
+      <span class="modal-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
+      <h2 id="junk-done-title" class="serif modal-title"></h2>
+    </div>
+    <div id="junk-done-lines"></div>
+    <div class="modal-actions">
+      <button type="button" id="junk-finish" class="btn btn-primary">完成</button>
+    </div>
+  </div>
+</dialog>
 <dialog id="update-dialog" class="modal" aria-labelledby="update-title">
   <div class="modal-head">
     <span class="modal-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16.5V8M8.5 11.5L12 8l3.5 3.5"/></svg></span>
@@ -879,6 +938,7 @@
 <script src="inspect.js"></script>
 <script src="snapshots.js"></script>
 <script src="settings.js"></script>
+<script src="clean.js"></script>
 <script src="update.js"></script>
 <script src="main.js"></script>
 </body>

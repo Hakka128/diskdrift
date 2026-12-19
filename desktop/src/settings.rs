@@ -7,6 +7,7 @@
 //! The format is plain `key=value` lines, one per setting, so it needs no
 //! parser dependency and can be read (or fixed) by hand.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -149,6 +150,13 @@ pub struct Settings {
     pub update_check: Option<bool>,
     /// When the last check for a new version ran, Unix epoch ms.
     pub update_checked_ms: Option<i64>,
+    /// Check for junk after each snapshot (see `clean`). On unless turned off.
+    pub clean_check: bool,
+    /// The junk kinds the user switched away from their default, by id.
+    pub clean_choice: BTreeMap<String, bool>,
+    /// The last clean: when (Unix epoch ms) and how many bytes it freed.
+    pub clean_last_ms: Option<i64>,
+    pub clean_last_bytes: Option<u64>,
 }
 
 impl Default for Settings {
@@ -168,6 +176,10 @@ impl Default for Settings {
             language: Language::System,
             update_check: None,
             update_checked_ms: None,
+            clean_check: true,
+            clean_choice: BTreeMap::new(),
+            clean_last_ms: None,
+            clean_last_bytes: None,
         }
     }
 }
@@ -182,6 +194,22 @@ impl Settings {
         self.auto_off_roots.retain(|off| off != root);
         if !automatic {
             self.auto_off_roots.push(root.to_string());
+        }
+    }
+
+    /// Whether the user counts `kind` as junk.
+    pub fn clean_on(&self, kind: crate::clean::Kind) -> bool {
+        self.clean_choice
+            .get(kind.id())
+            .copied()
+            .unwrap_or_else(|| kind.on_by_default())
+    }
+
+    pub fn set_clean_on(&mut self, kind: crate::clean::Kind, on: bool) {
+        if on == kind.on_by_default() {
+            self.clean_choice.remove(kind.id());
+        } else {
+            self.clean_choice.insert(kind.id().to_string(), on);
         }
     }
 
@@ -207,6 +235,16 @@ impl Settings {
         }
         if let Some(at) = self.update_checked_ms {
             text.push_str(&format!("update_checked={at}\n"));
+        }
+        text.push_str(&format!("clean_check={}\n", flag(self.clean_check)));
+        for (id, on) in &self.clean_choice {
+            text.push_str(&format!("clean_kind={id}:{}\n", flag(*on)));
+        }
+        if let Some(at) = self.clean_last_ms {
+            text.push_str(&format!("clean_last={at}\n"));
+        }
+        if let Some(bytes) = self.clean_last_bytes {
+            text.push_str(&format!("clean_last_bytes={bytes}\n"));
         }
         for root in &self.auto_off_roots {
             text.push_str(&format!("auto_off_root={root}\n"));
@@ -255,6 +293,27 @@ impl Settings {
                     settings.language = Language::parse(value).unwrap_or(settings.language)
                 }
                 "auto_off_root" if !value.is_empty() => settings.set_root_automatic(value, false),
+                "clean_check" => settings.clean_check = flag.unwrap_or(settings.clean_check),
+                "clean_kind" => {
+                    let parsed = value.split_once(':').and_then(|(id, on)| {
+                        let kind = crate::clean::Kind::from_id(id)?;
+                        let on = match on {
+                            "on" => true,
+                            "off" => false,
+                            _ => return None,
+                        };
+                        Some((kind, on))
+                    });
+                    if let Some((kind, on)) = parsed {
+                        settings.set_clean_on(kind, on);
+                    }
+                }
+                "clean_last" => {
+                    settings.clean_last_ms = value.parse().ok().or(settings.clean_last_ms)
+                }
+                "clean_last_bytes" => {
+                    settings.clean_last_bytes = value.parse().ok().or(settings.clean_last_bytes)
+                }
                 _ => {}
             }
         }
@@ -304,6 +363,10 @@ mod tests {
         assert_eq!(settings.language, Language::System);
         assert_eq!(settings.update_check, None, "not asked yet");
         assert_eq!(settings.update_checked_ms, None);
+        assert!(settings.clean_check, "junk is checked unless turned off");
+        assert!(settings.clean_on(crate::clean::Kind::Temp));
+        assert!(!settings.clean_on(crate::clean::Kind::RecycleBin));
+        assert_eq!(settings.clean_last_ms, None);
         assert!(settings.root_is_automatic("anything"));
         assert!(!path(td.path()).exists(), "reading creates nothing");
     }
@@ -329,7 +392,19 @@ mod tests {
             language: Language::English,
             update_check: Some(false),
             update_checked_ms: Some(1_797_000_000_000),
+            clean_check: false,
+            clean_choice: BTreeMap::new(),
+            clean_last_ms: Some(1_797_600_000_000),
+            clean_last_bytes: Some(3_400_000_000),
         };
+        settings.set_clean_on(crate::clean::Kind::RecycleBin, true);
+        settings.set_clean_on(crate::clean::Kind::Npm, false);
+        settings.set_clean_on(crate::clean::Kind::Temp, true);
+        assert_eq!(
+            settings.clean_choice.len(),
+            2,
+            "a default choice is not stored"
+        );
         // Paths keep their spaces, `=` and non-ASCII characters.
         settings.set_root_automatic(r"D:\My Files\a=b", false);
         settings.set_root_automatic(r"C:\Users\林", false);

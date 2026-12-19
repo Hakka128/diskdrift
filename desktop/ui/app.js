@@ -309,6 +309,7 @@ async function startSnapshot(path) {
             time: formatDuration(report.scan_duration_ms),
           }),
         );
+        checkJunk();
       }
     }
   } catch (err) {
@@ -340,6 +341,7 @@ function refreshPage(options) {
     loadAutoState();
     loadTrayState();
     loadFastScan();
+    loadJunkSettings();
   }
 }
 
@@ -395,6 +397,7 @@ function render() {
   }
   renderScan();
   renderUpdateBar();
+  renderJunkCard();
 }
 
 /**
@@ -531,6 +534,7 @@ function finishGuide() {
   showView('overview');
   render();
   autoCheckForUpdate();
+  checkJunk();
 }
 
 /**
@@ -1317,6 +1321,7 @@ function init() {
   initSnapshots();
   initSettings();
   initUpdates();
+  initJunk();
 
   buildRange();
 
@@ -1397,6 +1402,7 @@ function init() {
       if (await maybeShowUpgradeGuide()) return;
       checkFastHint();
       autoCheckForUpdate();
+      checkJunk();
     });
 }
 
