@@ -39,7 +39,7 @@ Include:
 
 | Version | Supported |
 |---|---|
-| 0.6.x (current release) | ✅ |
+| 0.7.x (current release) | ✅ |
 | older / pre-release | ❌ (security fixes land on the latest release only) |
 
 ## Response
