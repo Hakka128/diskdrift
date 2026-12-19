@@ -427,9 +427,12 @@ runs as a portability/compatibility check.
   the tray and for the space page. Upgrades the database, one way.
 - **v0.6.1**: the desktop app's replay page (a folder's
   subfolders across its snapshots, deleted ones kept in place).
-- **v0.7.0 (this release)**: the desktop app's clean-up: junk found after
+- **v0.7.0**: the desktop app's clean-up: junk found after
   each snapshot, with what grew this week, and deleted for good only after
   you confirm it.
+- **v0.7.1 (this release)**: fixes to the clean-up: no link or junction is
+  followed, DiskDrift's data is recognized through any path, and Stop is
+  honoured before the Recycle Bin is emptied.
 - Next: notifications when something grows fast or a drive is nearly full;
   automatic, opt-in snapshot retention; opt-in file-level attribution for small directories; more `--since`
   units; scheduled retention (explicit, user-approved); Windows
