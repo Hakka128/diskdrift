@@ -9,6 +9,7 @@
 
 mod auto;
 mod choice;
+mod clean;
 mod drill;
 mod drives;
 mod fastscan;
@@ -57,6 +58,9 @@ struct AppState {
     scanning: Arc<AtomicBool>,
     /// Set by `cancel_snapshot`; the running scan checks it before every entry.
     cancel: Arc<AtomicBool>,
+    /// A junk clean is running, and `cancel_clean` asks it to stop.
+    cleaning: Arc<AtomicBool>,
+    clean_cancel: Arc<AtomicBool>,
 }
 
 /// Held for as long as one command writes to the database; released on drop,
@@ -388,6 +392,107 @@ async fn compact_database(state: State<'_, AppState>) -> Result<snapshots::Compa
             format!("Compacting stopped unexpectedly: {e}")
         )),
     }
+}
+
+/// What could be cleaned now, kind by kind (see `clean`). With
+/// `when_checking`, `None` if the user switched the check off. Reads only.
+#[tauri::command]
+async fn junk_summary(when_checking: bool) -> Result<Option<clean::Summary>, String> {
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        let data_dir = data_dir().map_err(|e| messages::describe(&e))?;
+        let settings = settings::load(&data_dir);
+        if when_checking && !settings.clean_check {
+            return Ok(None);
+        }
+        let places = clean::Places::of_this_user(&data_dir)?;
+        let running = clean::running_programs();
+        Ok(Some(clean::summary(
+            &places,
+            &settings,
+            &running,
+            std::time::SystemTime::now(),
+        )))
+    })
+    .await;
+    outcome.unwrap_or_else(|e| {
+        Err(tr!(
+            format!("检查意外中断：{e}"),
+            format!("The check stopped unexpectedly: {e}")
+        ))
+    })
+}
+
+/// Delete the old-enough junk of `kinds` (ids), for good, after the user
+/// confirmed them. Not while a snapshot, clean-up or compaction runs.
+#[tauri::command]
+async fn clean_junk(
+    state: State<'_, AppState>,
+    kinds: Vec<String>,
+    on_progress: Channel<clean::Progress>,
+) -> Result<clean::Outcome, String> {
+    let _writing = Writing::begin(&state)?;
+    let cleaning = state.cleaning.clone();
+    let cancel = state.clean_cancel.clone();
+    cancel.store(false, Ordering::SeqCst);
+    cleaning.store(true, Ordering::SeqCst);
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        let data_dir = data_dir().map_err(|e| messages::describe(&e))?;
+        let places = clean::Places::of_this_user(&data_dir)?;
+        let running = clean::running_programs();
+        let outcome = clean::clean(
+            &clean::chosen(&kinds),
+            &places,
+            &running,
+            std::time::SystemTime::now(),
+            &cancel,
+            &mut |progress| {
+                // The page may be gone (window closed); the clean finishes.
+                let _ = on_progress.send(progress);
+            },
+        );
+        if outcome.freed > 0 {
+            let mut settings = settings::load(&data_dir);
+            settings.clean_last_ms = Some(now_ms());
+            settings.clean_last_bytes = Some(outcome.freed);
+            let _ = settings::save(&data_dir, &settings);
+        }
+        Ok(outcome)
+    })
+    .await;
+    cleaning.store(false, Ordering::SeqCst);
+    outcome.unwrap_or_else(|e| {
+        Err(tr!(
+            format!("清理意外中断：{e}"),
+            format!("The clean stopped unexpectedly: {e}")
+        ))
+    })
+}
+
+/// Ask the running clean to stop; it ends after the file it is on.
+#[tauri::command]
+fn cancel_clean(state: State<'_, AppState>) {
+    if state.cleaning.load(Ordering::SeqCst) {
+        state.clean_cancel.store(true, Ordering::SeqCst);
+    }
+}
+
+/// The settings' switch: check for junk after each snapshot.
+#[tauri::command]
+fn set_clean_check(enabled: bool) -> Result<(), String> {
+    let data_dir = data_dir().map_err(|e| messages::describe(&e))?;
+    let mut settings = settings::load(&data_dir);
+    settings.clean_check = enabled;
+    settings::save(&data_dir, &settings).map_err(|e| e.to_string())
+}
+
+/// The settings' switch for one kind of junk: whether it counts.
+#[tauri::command]
+fn set_clean_kind(id: String, enabled: bool) -> Result<(), String> {
+    let kind = clean::Kind::from_id(&id).ok_or_else(|| format!("unknown kind: {id}"))?;
+    let data_dir = data_dir().map_err(|e| messages::describe(&e))?;
+    let mut settings = settings::load(&data_dir);
+    settings.set_clean_on(kind, enabled);
+    settings::save(&data_dir, &settings).map_err(|e| e.to_string())
 }
 
 fn now_ms() -> i64 {
@@ -1174,6 +1279,11 @@ fn main() {
             compact_database,
             take_snapshot,
             cancel_snapshot,
+            junk_summary,
+            clean_junk,
+            cancel_clean,
+            set_clean_check,
+            set_clean_kind,
             pick_folder,
             first_run_roots,
             auto_state,

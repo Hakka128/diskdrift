@@ -88,6 +88,20 @@ network request, the optional update check, is made by the Rust side.
   the task. Each tracked directory can be left out. The settings page shows
   the task as the system really has it, so a task deleted or disabled in Task
   Scheduler shows as off.
+- **Clean-up** (`src/clean.rs`, `ui/clean.js`): after a snapshot (and at
+  start), the overview's card shows how much junk could go: old files in
+  fixed folders of the user's AppData\Local (Temp, the Chromium and Firefox
+  caches, npm, pip, crash dumps, user error reports, shader caches) and,
+  only when switched on, the Recycle Bin. "清理…" opens a confirmation listing
+  each kind with its size and its change over 7 days, taken from the
+  snapshots of a tracked folder that holds it. Confirmed kinds are deleted for
+  good, file by file, with progress and a stop button; each file is looked at
+  again just before it goes. Left alone: files changed in the last 24 hours,
+  reparse points (links, junctions, cloud placeholders) and what lies behind
+  them, DiskDrift's data directory, a browser's cache while it runs (from
+  `tasklist`), and new or non-empty directories. It holds the one-writer
+  lock, so it never runs during a snapshot. Settings › 清理 has the check's
+  switch and one per kind.
 - **Snapshot now**: scans on a background thread, can be cancelled, and
   refreshes when done.
 - **First run**: an opening animation (a click or a key skips it), then, with
@@ -139,6 +153,10 @@ or, without the Tauri CLI:
 ```
 cargo run -p diskdrift-desktop
 ```
+
+In a development build `DISKDRIFT_CLEAN_HOME` points the clean-up at another
+folder, used in place of AppData\Local, and leaves the Recycle Bin out, so
+trying it never touches your own files.
 
 `DISKDRIFT_DATA_DIR` is honoured exactly as in the CLI, which is handy for
 trying the app against a scratch database.
@@ -205,6 +223,8 @@ release installed copies could not update to.
   across processes (a locked file in the data directory), so a manual
   snapshot and the scheduled run never collide.
 - `src/tray.rs` — the optional tray icon and its menu.
+- `src/clean.rs` — junk cleaning: the kinds, what each holds now, its week
+  from the snapshots, and deleting the confirmed ones.
 - `src/update.rs` — checking for, downloading and installing updates, and
   when the automatic check is due.
 - `src/fastscan.rs` — fast scans: setting the helper up and removing it, the
