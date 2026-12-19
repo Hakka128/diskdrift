@@ -95,8 +95,12 @@ network request, the optional update check, is made by the Rust side.
   only when switched on, the Recycle Bin. "清理…" opens a confirmation listing
   each kind with its size and its change over 7 days, taken from the
   snapshots of a tracked folder that holds it. Confirmed kinds are deleted for
-  good, file by file, with progress and a stop button; each file is looked at
-  again just before it goes. Left alone: files changed in the last 24 hours,
+  good, file by file, with progress and a stop button. A kind's folder is
+  cleaned only when every folder on the way from AppData\Local is a plain
+  one (its real path matches), and each file is opened, its real path
+  checked, and deleted through that same handle, so no link or junction is
+  ever followed, even one put there meanwhile. Stop is honoured before the
+  Recycle Bin is emptied. Left alone: files changed in the last 24 hours,
   reparse points (links, junctions, cloud placeholders) and what lies behind
   them, DiskDrift's data directory, a browser's cache while it runs (from
   `tasklist`), and new or non-empty directories. It holds the one-writer

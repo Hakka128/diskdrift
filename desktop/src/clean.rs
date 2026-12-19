@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 use diskdrift::diff::{self, DiffSelection};
-use diskdrift::pathutil::is_under;
+use diskdrift::pathutil::{is_under, paths_equal};
 use diskdrift::since::DurationSecs;
 use diskdrift::storage::Storage;
 use serde::Serialize;
@@ -213,13 +213,34 @@ fn is_reparse(meta: &fs::Metadata) -> bool {
     meta.file_type().is_symlink()
 }
 
+/// The Recycle Bin, behind a seam so that a test never touches the real one.
+pub trait Bin: Send + Sync {
+    /// Bytes and items in it, every drive's together.
+    fn size(&self) -> (u64, u64);
+    /// Empty it; `false` when the system refused.
+    fn empty(&self) -> bool;
+}
+
+/// The real Recycle Bins of every drive.
+struct SystemBin;
+
+impl Bin for SystemBin {
+    fn size(&self) -> (u64, u64) {
+        imp::recycle_bin_size()
+    }
+    fn empty(&self) -> bool {
+        imp::empty_recycle_bin()
+    }
+}
+
 /// Where the cleaner looks.
 pub struct Places {
     /// The profile's AppData\Local.
     pub local: PathBuf,
-    /// Whether the real Recycle Bin is offered (never in a test).
-    pub recycle_bin: bool,
-    /// DiskDrift's data folder: never cleaned, wherever it is.
+    /// The Recycle Bin it may offer: never the real one in a test.
+    pub recycle_bin: Option<Box<dyn Bin>>,
+    /// DiskDrift's data folder: never cleaned, wherever it is and whatever
+    /// path leads to it.
     pub data_dir: PathBuf,
 }
 
@@ -232,16 +253,70 @@ impl Places {
             if let Some(home) = std::env::var_os("DISKDRIFT_CLEAN_HOME") {
                 return Ok(Self {
                     local: PathBuf::from(home),
-                    recycle_bin: false,
+                    recycle_bin: None,
                     data_dir: data_dir.to_path_buf(),
                 });
             }
         }
         Ok(Self {
             local: imp::local_app_data()?,
-            recycle_bin: cfg!(windows),
+            recycle_bin: cfg!(windows).then(|| Box::new(SystemBin) as Box<dyn Bin>),
             data_dir: data_dir.to_path_buf(),
         })
+    }
+}
+
+/// What the cleaner may act on, resolved through the file system once per
+/// check or clean.
+struct Scope {
+    /// AppData\Local as the file system has it, when it is a plain folder.
+    local: Option<PathBuf>,
+    /// DiskDrift's data folder as given and as the file system has it: a
+    /// junction or other alias that leads to it is recognized.
+    keep: Vec<PathBuf>,
+}
+
+impl Scope {
+    fn of(places: &Places) -> Self {
+        let local = fs::canonicalize(&places.local)
+            .ok()
+            .filter(|_| is_plain_dir(&places.local));
+        let mut keep = vec![places.data_dir.clone()];
+        if let Ok(real) = fs::canonicalize(&places.data_dir) {
+            keep.push(real);
+        }
+        Self { local, keep }
+    }
+
+    /// Inside DiskDrift's data folder (or the folder itself).
+    fn kept(&self, path: &Path) -> bool {
+        self.keep.iter().any(|keep| is_under(path, keep))
+    }
+
+    /// `folder` (below `local`) as the file system has it, but only when no
+    /// link, junction or other reparse point lies on the way from `local` to
+    /// it: every step is a plain directory, and its real path is local's real
+    /// path with the same names. `None` otherwise, and for anything inside
+    /// DiskDrift's data folder.
+    fn root(&self, local: &Path, folder: &Path) -> Option<PathBuf> {
+        let base = self.local.as_ref()?;
+        let rel = folder.strip_prefix(local).ok()?;
+        let mut at = local.to_path_buf();
+        for part in rel.components() {
+            at.push(part);
+            if !is_plain_dir(&at) {
+                return None;
+            }
+        }
+        let real = fs::canonicalize(folder).ok()?;
+        (paths_equal(&real, &base.join(rel)) && !self.kept(&real)).then_some(real)
+    }
+
+    /// The real path of what `path` (found inside `root`) leads to now is
+    /// still `path` itself, inside `root` and not DiskDrift's data: no link
+    /// has been put on the way since it was found.
+    fn still_inside(&self, root: &Path, path: &Path, real: &Path) -> bool {
+        paths_equal(real, path) && is_under(real, root) && !self.kept(real)
     }
 }
 
@@ -251,27 +326,34 @@ struct Candidate {
     bytes: u64,
 }
 
-/// What is in one kind's folders now.
-#[derive(Default)]
-struct Found {
+/// What one of a kind's folders holds now.
+struct Group {
+    /// The folder as the file system has it; everything below is found from
+    /// it without following a link, so it is spelled the same way.
+    root: PathBuf,
     files: Vec<Candidate>,
-    bytes: u64,
     /// Directories seen, deepest last, that were already old enough: they
-    /// may go once empty. The kind's own folders are not among them.
+    /// may go once empty. The folder itself is not among them.
     dirs: Vec<PathBuf>,
 }
 
-/// Walk `folder` without following links: every regular file changed
+/// What one kind holds now.
+#[derive(Default)]
+struct Found {
+    groups: Vec<Group>,
+    bytes: u64,
+    files: u64,
+}
+
+/// Walk `group.root` without following links: every regular file changed
 /// before `cutoff`, and the directories that may be removed once empty.
 /// DiskDrift's data folder is left out wherever it is.
-fn walk(folder: &Path, cutoff: SystemTime, keep: &Path, cancel: &AtomicBool, found: &mut Found) {
-    if is_under(folder, keep) {
-        return;
-    }
-    let mut stack = vec![folder.to_path_buf()];
+fn walk(group: &mut Group, cutoff: SystemTime, scope: &Scope, cancel: &AtomicBool) -> u64 {
+    let mut bytes = 0;
+    let mut stack = vec![group.root.clone()];
     while let Some(dir) = stack.pop() {
         if cancel.load(Ordering::Relaxed) {
-            return;
+            return bytes;
         }
         let Ok(entries) = fs::read_dir(&dir) else {
             continue;
@@ -282,32 +364,59 @@ fn walk(folder: &Path, cutoff: SystemTime, keep: &Path, cancel: &AtomicBool, fou
             let Ok(meta) = entry.metadata() else {
                 continue;
             };
-            if is_reparse(&meta) || is_under(&path, keep) {
+            if is_reparse(&meta) || scope.kept(&path) {
                 continue;
             }
             let old = meta.modified().is_ok_and(|at| at < cutoff);
             if meta.is_dir() {
                 if old {
-                    found.dirs.push(path.clone());
+                    group.dirs.push(path.clone());
                 }
                 stack.push(path);
             } else if meta.is_file() && old {
-                found.bytes += meta.len();
-                found.files.push(Candidate {
+                bytes += meta.len();
+                group.files.push(Candidate {
                     path,
                     bytes: meta.len(),
                 });
             }
         }
     }
+    bytes
 }
 
-fn find(kind: Kind, places: &Places, cutoff: SystemTime, cancel: &AtomicBool) -> Found {
+fn find(
+    kind: Kind,
+    places: &Places,
+    scope: &Scope,
+    cutoff: SystemTime,
+    cancel: &AtomicBool,
+) -> Found {
     let mut found = Found::default();
     for folder in kind.folders(&places.local) {
-        walk(&folder, cutoff, &places.data_dir, cancel, &mut found);
+        let Some(root) = scope.root(&places.local, &folder) else {
+            continue;
+        };
+        let mut group = Group {
+            root,
+            files: Vec::new(),
+            dirs: Vec::new(),
+        };
+        found.bytes += walk(&mut group, cutoff, scope, cancel);
+        found.files += group.files.len() as u64;
+        found.groups.push(group);
     }
     found
+}
+
+/// Delete `path`, found inside `root`, if it is still what was found there:
+/// the file (or, with `dir`, the empty directory) is opened without
+/// following a link at its end, and only when the opened one's real path is
+/// `path` itself, inside `root` and outside DiskDrift's data is it marked
+/// for deletion, through that same handle. A link put on the way after the
+/// walk is therefore never followed. A file must still be old enough.
+fn delete_checked(path: &Path, root: &Path, scope: &Scope, cutoff: SystemTime, dir: bool) -> bool {
+    imp::delete_checked(path, root, scope, cutoff, dir)
 }
 
 /// The overview's card and the settings: what each kind holds now.
@@ -352,20 +461,21 @@ pub fn summary(
 ) -> Summary {
     let cutoff = now.checked_sub(MIN_AGE).unwrap_or(SystemTime::UNIX_EPOCH);
     let never = AtomicBool::new(false);
+    let scope = Scope::of(places);
     let storage = Storage::open_if_exists(&places.data_dir).ok().flatten();
     let mut categories = Vec::new();
     for kind in Kind::ALL {
         let (bytes, files, week) = if kind == Kind::RecycleBin {
-            if !places.recycle_bin {
+            let Some(bin) = places.recycle_bin.as_deref() else {
                 continue;
-            }
-            let (bytes, items) = imp::recycle_bin_size();
+            };
+            let (bytes, items) = bin.size();
             (bytes, items, None)
         } else {
             let folders = kind.folders(&places.local);
-            let found = find(kind, places, cutoff, &never);
+            let found = find(kind, places, &scope, cutoff, &never);
             let week = storage.as_ref().and_then(|s| week_change(s, &folders));
-            (found.bytes, found.files.len() as u64, week)
+            (found.bytes, found.files, week)
         };
         categories.push(Category {
             id: kind.id(),
@@ -473,6 +583,7 @@ pub fn clean(
 ) -> Outcome {
     let cutoff = now.checked_sub(MIN_AGE).unwrap_or(SystemTime::UNIX_EPOCH);
     let mut outcome = Outcome::default();
+    let scope = Scope::of(places);
     // Find everything first, so the progress has a total.
     let mut work: Vec<(Kind, Found)> = Vec::new();
     let mut bin = None;
@@ -482,70 +593,80 @@ pub fn clean(
             continue;
         }
         if kind == Kind::RecycleBin {
-            if places.recycle_bin {
-                bin = Some(imp::recycle_bin_size().0);
+            if let Some(recycle_bin) = places.recycle_bin.as_deref() {
+                bin = Some((recycle_bin, recycle_bin.size().0));
             }
             continue;
         }
-        work.push((kind, find(kind, places, cutoff, cancel)));
+        work.push((kind, find(kind, places, &scope, cutoff, cancel)));
     }
-    let total = work.iter().map(|(_, found)| found.bytes).sum::<u64>() + bin.unwrap_or(0);
+    let total =
+        work.iter().map(|(_, found)| found.bytes).sum::<u64>() + bin.map_or(0, |(_, bytes)| bytes);
+    // Stopped while looking: nothing is touched, the Recycle Bin neither.
+    if cancel.load(Ordering::SeqCst) {
+        outcome.stopped = true;
+        outcome.left = total;
+        return outcome;
+    }
     let mut done = 0u64;
     let mut last_report = std::time::Instant::now();
-    for (kind, found) in &work {
+    'kinds: for (kind, found) in &work {
         report(Progress {
             done,
             total,
             name: kind.name(),
         });
-        for file in &found.files {
-            if cancel.load(Ordering::Relaxed) {
-                outcome.stopped = true;
-                break;
+        for group in &found.groups {
+            for file in &group.files {
+                if cancel.load(Ordering::Relaxed) {
+                    outcome.stopped = true;
+                    break;
+                }
+                done += file.bytes;
+                if delete_checked(&file.path, &group.root, &scope, cutoff, false) {
+                    outcome.freed += file.bytes;
+                    outcome.deleted += 1;
+                } else if fs::symlink_metadata(&file.path).is_ok() {
+                    outcome.skipped += 1;
+                    outcome.skipped_bytes += file.bytes;
+                }
+                if last_report.elapsed() >= Duration::from_millis(120) {
+                    last_report = std::time::Instant::now();
+                    report(Progress {
+                        done,
+                        total,
+                        name: kind.name(),
+                    });
+                }
             }
-            done += file.bytes;
-            let still = fs::symlink_metadata(&file.path).is_ok_and(|meta| {
-                meta.is_file() && !is_reparse(&meta) && meta.modified().is_ok_and(|at| at < cutoff)
+            // Emptied directories, deepest first. Only an empty directory can
+            // be deleted; one that is no longer what was found stays.
+            for dir in group.dirs.iter().rev() {
+                delete_checked(dir, &group.root, &scope, cutoff, true);
+            }
+            if outcome.stopped {
+                break 'kinds;
+            }
+        }
+    }
+    // The Recycle Bin last, and only if nobody pressed Stop, at any time.
+    if let Some((recycle_bin, before)) = bin {
+        if outcome.stopped || cancel.load(Ordering::SeqCst) {
+            outcome.stopped = true;
+        } else {
+            report(Progress {
+                done,
+                total,
+                name: Kind::RecycleBin.name(),
             });
-            if still && fs::remove_file(&file.path).is_ok() {
-                outcome.freed += file.bytes;
-                outcome.deleted += 1;
-            } else if fs::symlink_metadata(&file.path).is_ok() {
-                outcome.skipped += 1;
-                outcome.skipped_bytes += file.bytes;
+            if recycle_bin.empty() {
+                outcome.freed += before.saturating_sub(recycle_bin.size().0);
             }
-            if last_report.elapsed() >= Duration::from_millis(120) {
-                last_report = std::time::Instant::now();
-                report(Progress {
-                    done,
-                    total,
-                    name: kind.name(),
-                });
-            }
-        }
-        // Emptied directories, deepest first. `remove_dir` takes only empty
-        // ones; one that is not a plain directory any more stays.
-        for dir in found.dirs.iter().rev() {
-            if is_plain_dir(dir) {
-                let _ = fs::remove_dir(dir);
-            }
-        }
-        if outcome.stopped {
-            break;
+            done += before;
         }
     }
     if outcome.stopped {
         outcome.left = total.saturating_sub(done);
-    } else if let Some(before) = bin {
-        report(Progress {
-            done,
-            total,
-            name: Kind::RecycleBin.name(),
-        });
-        if imp::empty_recycle_bin() {
-            let after = imp::recycle_bin_size().0;
-            outcome.freed += before.saturating_sub(after);
-        }
     }
     outcome
 }
@@ -578,6 +699,42 @@ mod imp {
     }
     pub fn running_programs() -> HashSet<String> {
         HashSet::new()
+    }
+
+    /// Without a handle-based delete: the parent's real path stands in for
+    /// the opened file's.
+    pub fn delete_checked(
+        path: &Path,
+        root: &Path,
+        scope: &Scope,
+        cutoff: SystemTime,
+        dir: bool,
+    ) -> bool {
+        let Ok(meta) = fs::symlink_metadata(path) else {
+            return false;
+        };
+        let right_kind = if dir {
+            meta.is_dir()
+        } else {
+            meta.is_file() && meta.modified().is_ok_and(|at| at < cutoff)
+        };
+        if !right_kind || is_reparse(&meta) {
+            return false;
+        }
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            return false;
+        };
+        let Ok(real_parent) = fs::canonicalize(parent) else {
+            return false;
+        };
+        if !scope.still_inside(root, path, &real_parent.join(name)) {
+            return false;
+        }
+        if dir {
+            fs::remove_dir(path).is_ok()
+        } else {
+            fs::remove_file(path).is_ok()
+        }
     }
 }
 
@@ -637,6 +794,113 @@ mod imp {
         fn CoTaskMemFree(memory: *mut c_void);
         fn CoInitializeEx(reserved: *mut c_void, model: u32) -> i32;
         fn CoUninitialize();
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetFinalPathNameByHandleW(
+            file: *mut c_void,
+            path: *mut u16,
+            length: u32,
+            flags: u32,
+        ) -> u32;
+        fn SetFileInformationByHandle(
+            file: *mut c_void,
+            class: u32,
+            info: *const c_void,
+            size: u32,
+        ) -> i32;
+    }
+
+    /// FILE_INFO_BY_HANDLE_CLASS::FileDispositionInfo.
+    const FILE_DISPOSITION_INFO: u32 = 4;
+
+    /// Open `path` itself (not what a link at its end points to), check the
+    /// opened file or directory, and mark that same handle for deletion: the
+    /// check and the deletion are about one and the same object, so a link
+    /// put on the way meanwhile leads nowhere.
+    pub fn delete_checked(
+        path: &Path,
+        root: &Path,
+        scope: &Scope,
+        cutoff: SystemTime,
+        dir: bool,
+    ) -> bool {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::os::windows::io::AsRawHandle;
+        const DELETE: u32 = 0x0001_0000;
+        const FILE_READ_ATTRIBUTES: u32 = 0x0080;
+        const FILE_SHARE_ALL: u32 = 0x0007;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        let mut flags = FILE_FLAG_OPEN_REPARSE_POINT;
+        if dir {
+            flags |= FILE_FLAG_BACKUP_SEMANTICS;
+        }
+        // A file another program has open without sharing deletion cannot be
+        // opened like this: it stays, as a file in use.
+        let Ok(file) = fs::OpenOptions::new()
+            .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+            .share_mode(FILE_SHARE_ALL)
+            .custom_flags(flags)
+            .open(path)
+        else {
+            return false;
+        };
+        let Ok(meta) = file.metadata() else {
+            return false;
+        };
+        let right_kind = if dir {
+            meta.is_dir()
+        } else {
+            meta.is_file() && meta.modified().is_ok_and(|at| at < cutoff)
+        };
+        if !right_kind || is_reparse(&meta) {
+            return false;
+        }
+        let Some(real) = final_path(&file) else {
+            return false;
+        };
+        if !scope.still_inside(root, path, &real) {
+            return false;
+        }
+        // FILE_DISPOSITION_INFO is a single BOOLEAN. A directory that is not
+        // empty refuses it.
+        let delete: u8 = 1;
+        // SAFETY: a handle opened with DELETE access, and the structure the
+        // class asks for.
+        unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FILE_DISPOSITION_INFO,
+                (&delete as *const u8).cast(),
+                1,
+            ) != 0
+        }
+    }
+
+    /// The real path of an open file, as `fs::canonicalize` spells it.
+    fn final_path(file: &fs::File) -> Option<PathBuf> {
+        use std::os::windows::io::AsRawHandle;
+        let mut buffer = vec![0u16; 512];
+        loop {
+            // SAFETY: the buffer's length is passed with it.
+            let length = unsafe {
+                GetFinalPathNameByHandleW(
+                    file.as_raw_handle(),
+                    buffer.as_mut_ptr(),
+                    buffer.len() as u32,
+                    0,
+                )
+            } as usize;
+            if length == 0 {
+                return None;
+            }
+            if length < buffer.len() {
+                return Some(PathBuf::from(OsString::from_wide(&buffer[..length])));
+            }
+            buffer.resize(length + 1, 0);
+        }
     }
 
     pub fn local_app_data() -> Result<PathBuf, String> {
@@ -775,7 +1039,7 @@ mod tests {
     fn places(home: &TempDir) -> Places {
         Places {
             local: home.path().join("Local"),
-            recycle_bin: false,
+            recycle_bin: None,
             data_dir: home.path().join("data"),
         }
     }
@@ -934,6 +1198,208 @@ mod tests {
         assert!(outside.join("photo.jpg").exists());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_junction_anywhere_on_the_way_to_a_junk_folder_is_not_followed() {
+        let home = TempDir::new().unwrap();
+        let places = places(&home);
+        let outside = home.path().join("projects");
+        let notes = outside.join("cache").join("notes.txt");
+        let photo = outside.join("Default").join("Cache").join("photo.jpg");
+        file(&notes, 100, 5 * DAY);
+        file(&photo, 100, 5 * DAY);
+        // `pip` and Chrome's `User Data` lead elsewhere, as when someone
+        // moved them to another drive.
+        fs::create_dir_all(places.local.join("Google").join("Chrome")).unwrap();
+        junction(&places.local.join("pip"), &outside);
+        junction(
+            &places.local.join("Google").join("Chrome").join("User Data"),
+            &outside,
+        );
+        let s = summary(
+            &places,
+            &Settings::default(),
+            &HashSet::new(),
+            SystemTime::now(),
+        );
+        for id in ["pip", "chrome"] {
+            assert_eq!(
+                s.categories.iter().find(|c| c.id == id).unwrap().bytes,
+                0,
+                "{id}"
+            );
+        }
+        let out = clean(
+            &[Kind::Pip, Kind::Chrome],
+            &places,
+            &HashSet::new(),
+            SystemTime::now(),
+            &AtomicBool::new(false),
+            &mut |_| {},
+        );
+        assert_eq!(out.deleted, 0);
+        assert!(notes.exists() && photo.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_junction_put_on_the_way_during_a_clean_is_not_followed() {
+        let home = TempDir::new().unwrap();
+        let places = places(&home);
+        let temp = places.local.join("Temp");
+        file(&temp.join("sub").join("a.tmp"), 100, 5 * DAY);
+        let outside = home.path().join("precious");
+        let precious = outside.join("a.tmp");
+        file(&precious, 100, 5 * DAY);
+        let mut swapped = false;
+        let out = clean(
+            &[Kind::Temp],
+            &places,
+            &HashSet::new(),
+            SystemTime::now(),
+            &AtomicBool::new(false),
+            &mut |_| {
+                // After the walk, before the first deletion: `sub` now leads
+                // to a folder with a file of the same name.
+                if !swapped {
+                    swapped = true;
+                    fs::rename(temp.join("sub"), temp.join("sub-was")).unwrap();
+                    junction(&temp.join("sub"), &outside);
+                }
+            },
+        );
+        assert!(swapped);
+        assert!(precious.exists(), "the file behind the junction stays");
+        assert_eq!(out.deleted, 0);
+        assert!(temp.join("sub-was").join("a.tmp").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn diskdrifts_data_is_recognized_through_a_junction_to_it() {
+        let home = TempDir::new().unwrap();
+        let mut places = places(&home);
+        let real = places.local.join("Temp").join("drift-data");
+        let db = real.join("diskdrift.db");
+        file(&db, 100, 5 * DAY);
+        file(&places.local.join("Temp").join("junk.tmp"), 100, 5 * DAY);
+        // The data folder is named by a junction that leads into Temp.
+        junction(&home.path().join("DriftData"), &real);
+        places.data_dir = home.path().join("DriftData");
+        let out = clean(
+            &[Kind::Temp],
+            &places,
+            &HashSet::new(),
+            SystemTime::now(),
+            &AtomicBool::new(false),
+            &mut |_| {},
+        );
+        assert!(db.exists());
+        assert_eq!(out.deleted, 1, "the other junk still goes");
+    }
+
+    /// A Recycle Bin that only counts.
+    struct FakeBin {
+        bytes: std::sync::atomic::AtomicU64,
+        emptied: AtomicBool,
+    }
+
+    impl Bin for FakeBin {
+        fn size(&self) -> (u64, u64) {
+            let bytes = self.bytes.load(Ordering::SeqCst);
+            (bytes, u64::from(bytes > 0))
+        }
+        fn empty(&self) -> bool {
+            self.bytes.store(0, Ordering::SeqCst);
+            self.emptied.store(true, Ordering::SeqCst);
+            true
+        }
+    }
+
+    fn with_bin(home: &TempDir) -> (Places, std::sync::Arc<FakeBin>) {
+        struct Shared(std::sync::Arc<FakeBin>);
+        impl Bin for Shared {
+            fn size(&self) -> (u64, u64) {
+                self.0.size()
+            }
+            fn empty(&self) -> bool {
+                self.0.empty()
+            }
+        }
+        let bin = std::sync::Arc::new(FakeBin {
+            bytes: std::sync::atomic::AtomicU64::new(700),
+            emptied: AtomicBool::new(false),
+        });
+        let mut places = places(home);
+        places.recycle_bin = Some(Box::new(Shared(bin.clone())));
+        (places, bin)
+    }
+
+    #[test]
+    fn the_recycle_bin_is_emptied_only_when_nobody_pressed_stop() {
+        let home = TempDir::new().unwrap();
+        file(
+            &home.path().join("Local").join("Temp").join("a.tmp"),
+            100,
+            3 * DAY,
+        );
+        // Stop already pressed: a bin-only clean empties nothing.
+        let (places, bin) = with_bin(&home);
+        let stop = AtomicBool::new(true);
+        let out = clean(
+            &[Kind::RecycleBin],
+            &places,
+            &HashSet::new(),
+            SystemTime::now(),
+            &stop,
+            &mut |_| {},
+        );
+        assert!(out.stopped && !bin.emptied.load(Ordering::SeqCst));
+        assert_eq!(out.left, 700);
+        // Stop pressed while files are deleted: the bin stays too.
+        let (places, bin) = with_bin(&home);
+        let stop = AtomicBool::new(false);
+        let out = clean(
+            &[Kind::Temp, Kind::RecycleBin],
+            &places,
+            &HashSet::new(),
+            SystemTime::now(),
+            &stop,
+            &mut |p| {
+                if p.name == Kind::Temp.name() {
+                    stop.store(true, Ordering::SeqCst);
+                }
+            },
+        );
+        assert!(out.stopped && !bin.emptied.load(Ordering::SeqCst));
+        assert!(home
+            .path()
+            .join("Local")
+            .join("Temp")
+            .join("a.tmp")
+            .exists());
+        // Nobody stops: the files go, then the bin.
+        let (places, bin) = with_bin(&home);
+        let out = clean(
+            &[Kind::Temp, Kind::RecycleBin],
+            &places,
+            &HashSet::new(),
+            SystemTime::now(),
+            &AtomicBool::new(false),
+            &mut |_| {},
+        );
+        assert!(!out.stopped && bin.emptied.load(Ordering::SeqCst));
+        assert_eq!(out.freed, 100 + 700);
+        let s = summary(
+            &places,
+            &Settings::default(),
+            &HashSet::new(),
+            SystemTime::now(),
+        );
+        let row = s.categories.iter().find(|c| c.id == "recycle_bin").unwrap();
+        assert!(!row.on, "the Recycle Bin counts only when switched on");
+    }
+
     #[test]
     fn a_running_browsers_cache_is_left_alone() {
         let home = TempDir::new().unwrap();
@@ -1076,7 +1542,7 @@ mod tests {
         // The same folder written with forward slashes finds the same history.
         let slashed = Places {
             local: PathBuf::from(places.local.to_string_lossy().replace('\\', "/")),
-            recycle_bin: false,
+            recycle_bin: None,
             data_dir: places.data_dir.clone(),
         };
         let s = summary(
